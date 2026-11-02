@@ -86,3 +86,39 @@ def force_sub_keyboard():
             ]
         ]
     )
+
+def force_sub_keyboard():
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(
+                    text="Add Channel",
+                    callback_data="force_add"
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    text="Edit Channel",
+                    callback_data="force_edit"
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    text="Remove Channel",
+                    callback_data="force_remove"
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    text="View Channels",
+                    callback_data="force_view"
+                )
+            ],
+            [
+                InlineKeyboardButton(
+                    text="<",
+                    callback_data="owner_back"
+                )
+            ]
+        ]
+    )
