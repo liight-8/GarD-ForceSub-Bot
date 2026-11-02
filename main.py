@@ -145,20 +145,128 @@ class AddChannelState(StatesGroup):
     waiting_channel_id = State()
     waiting_invite_link = State()
 
-async def main():
-    # Existing main function
-    ...
+# ADD CHANNEL HANDLER
 
 
-class AddChannelState(StatesGroup):
-    waiting_channel_id = State()
-    waiting_invite_link = State()
+@dp.callback_query(F.data == "force_add")
+async def force_add_handler(callback: CallbackQuery, state: FSMContext):
+
+    if not is_owner(callback.from_user.id):
+        await callback.answer("Access denied.", show_alert=True)
+        return
+
+    channels = await get_force_channels()
+
+    if len(channels) >= 4:
+        await callback.answer("Maximum 4 channels allowed.", show_alert=True)
+        return
+
+    await state.set_state(AddChannelState.waiting_channel_id)
+
+    await callback.message.edit_text(
+        "ADD FORCE SUBSCRIBE CHANNEL\n\n"
+        "Send the private channel ID.",
+        reply_markup=back_keyboard()
+    )
+    await callback.answer()
 
 
-# ADD CHANNEL HANDLERS YAHAN
+@dp.message(AddChannelState.waiting_channel_id)
+async def receive_channel_id(message: Message, state: FSMContext):
 
+    if not is_owner(message.from_user.id):
+        return
+
+    try:
+        channel_id = int(message.text.strip())
+        if channel_id >= 0:
+            raise ValueError
+    except (ValueError, AttributeError):
+        await message.answer("Please send a valid channel ID.")
+        return
+
+    try:
+        chat = await bot.get_chat(channel_id)
+        member = await bot.get_chat_member(channel_id, bot.id)
+
+        if member.status not in ("administrator", "creator"):
+            await message.answer("Bot must be an administrator.")
+            return
+
+    except Exception:
+        await message.answer("Channel not accessible. Check channel ID and permissions.")
+        return
+
+    channels = await get_force_channels()
+
+    if any(int(ch["channel_id"]) == channel_id for ch in channels):
+        await message.answer("Channel already configured.")
+        return
+
+    await state.update_data(
+        channel_id=channel_id,
+        channel_name=chat.title
+    )
+
+    await state.set_state(AddChannelState.waiting_invite_link)
+
+    await message.answer(
+        "Send the private Join Request invite link."
+    )
+
+
+@dp.message(AddChannelState.waiting_invite_link)
+async def receive_channel_link(message: Message, state: FSMContext):
+
+    if not is_owner(message.from_user.id):
+        return
+
+    invite_link = (message.text or "").strip()
+
+    if not (
+        invite_link.startswith("https://t.me/+")
+        or invite_link.startswith("https://t.me/joinchat/")
+    ):
+        await message.answer("Please send a valid private invite link.")
+        return
+
+    data = await state.get_data()
+
+    success, result = await add_force_channel(
+        channel_id=data["channel_id"],
+        channel_name=data["channel_name"],
+        invite_link=invite_link
+    )
+
+    if success:
+        await message.answer(result)
+        await state.clear()
+    else:
+        await message.answer(result)
+
+
+@dp.callback_query(F.data == "force_view")
+async def force_view_handler(callback: CallbackQuery):
+
+    if not is_owner(callback.from_user.id):
+        await callback.answer("Access denied.", show_alert=True)
+        return
+
+    channels = await get_force_channels()
+
+    if not channels:
+        text = "No Force Subscribe channels configured."
+    else:
+        text = "CONFIGURED FORCE CHANNELS\n\n"
+        for ch in channels:
+            text += f"JOIN - {ch['position']}: {ch['channel_name']}\n"
+
+    await callback.message.edit_text(
+        text,
+        reply_markup=force_sub_keyboard()
+    )
+    await callback.answer()
 
 if __name__ == "__main__":
     asyncio.run(main())
-if __name__ == "__main__":
-    asyncio.run(main())
+    
