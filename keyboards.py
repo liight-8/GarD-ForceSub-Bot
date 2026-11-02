@@ -86,3 +86,23 @@ def force_sub_keyboard():
             ]
         ]
     )
+
+def channel_select_keyboard(channels, action):
+    buttons = []
+
+    for channel in channels:
+        buttons.append([
+            InlineKeyboardButton(
+                text=f"JOIN - {channel['position']} | {channel['channel_name']}",
+                callback_data=f"{action}:{channel['channel_id']}"
+            )
+        ])
+
+    buttons.append([
+        InlineKeyboardButton(
+            text="<",
+            callback_data="owner_force"
+        )
+    ])
+
+    return InlineKeyboardMarkup(inline_keyboard=buttons)
