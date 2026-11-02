@@ -1,355 +1,313 @@
 
 import os
-import aiosqlite
+import asyncpg
 from dotenv import load_dotenv
 
 load_dotenv()
 
-DATABASE_PATH = os.getenv("DATABASE_PATH", "data/gard.db")
+DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
+_pool = None
 
 
 async def init_db():
-    os.makedirs(os.path.dirname(DATABASE_PATH) or ".", exist_ok=True)
+    global _pool
 
-    async with aiosqlite.connect(DATABASE_PATH) as db:
-        await db.execute("""
-            CREATE TABLE IF NOT EXISTS users (
-                user_id INTEGER PRIMARY KEY,
+    if not DATABASE_URL:
+        raise RuntimeError(
+            "DATABASE_URL is missing. Add Supabase Session Pooler URI "
+            "in Render environment variables."
+        )
+
+    _pool = await asyncpg.create_pool(
+        DATABASE_URL,
+        min_size=1,
+        max_size=5,
+        command_timeout=30,
+        ssl="require"
+    )
+
+    async with _pool.acquire() as c:
+        await c.execute("""
+            CREATE TABLE IF NOT EXISTS gard_users (
+                user_id BIGINT PRIMARY KEY,
                 username TEXT,
                 first_name TEXT,
-                joined_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                is_blocked INTEGER DEFAULT 0
+                joined_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                last_seen TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                is_blocked BOOLEAN NOT NULL DEFAULT FALSE
             )
         """)
 
-        await db.execute("""
-            CREATE TABLE IF NOT EXISTS channels (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                channel_id INTEGER UNIQUE NOT NULL,
-                channel_name TEXT,
+        await c.execute("""
+            CREATE TABLE IF NOT EXISTS gard_channels (
+                channel_id BIGINT PRIMARY KEY,
+                channel_name TEXT NOT NULL,
                 invite_link TEXT NOT NULL,
-                channel_type TEXT NOT NULL,
-                position INTEGER
+                channel_type TEXT NOT NULL
+                    CHECK(channel_type IN ('force','main')),
+                position INTEGER NOT NULL DEFAULT 1
             )
         """)
 
-        await db.execute("""
-            CREATE TABLE IF NOT EXISTS user_requests (
-                user_id INTEGER NOT NULL,
-                channel_id INTEGER NOT NULL,
-                request_received INTEGER DEFAULT 0,
-                received_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                PRIMARY KEY (user_id, channel_id)
+        await c.execute("""
+            CREATE TABLE IF NOT EXISTS gard_requests (
+                user_id BIGINT NOT NULL,
+                channel_id BIGINT NOT NULL,
+                received_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                PRIMARY KEY(user_id, channel_id)
             )
         """)
 
-        await db.execute("""
-            CREATE TABLE IF NOT EXISTS settings (
+        await c.execute("""
+            CREATE TABLE IF NOT EXISTS gard_settings (
                 key TEXT PRIMARY KEY,
-                value TEXT
+                value TEXT NOT NULL
             )
         """)
 
-        await db.commit()
+        await c.execute("""
+            CREATE TABLE IF NOT EXISTS gard_user_posts (
+                user_id BIGINT PRIMARY KEY,
+                chat_id BIGINT NOT NULL,
+                message_id BIGINT NOT NULL
+            )
+        """)
+
+        await c.execute("""
+            CREATE TABLE IF NOT EXISTS gard_broadcasts (
+                id BIGSERIAL PRIMARY KEY,
+                sent_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                total INTEGER NOT NULL DEFAULT 0,
+                success INTEGER NOT NULL DEFAULT 0,
+                failed INTEGER NOT NULL DEFAULT 0
+            )
+        """)
 
 
-# ---------------- USERS ----------------
+async def close_db():
+    global _pool
+    if _pool:
+        await _pool.close()
+        _pool = None
+
 
 async def save_user(user_id, username=None, first_name=None):
-    async with aiosqlite.connect(DATABASE_PATH) as db:
-        await db.execute("""
-            INSERT INTO users (user_id, username, first_name)
-            VALUES (?, ?, ?)
+    async with _pool.acquire() as c:
+        await c.execute("""
+            INSERT INTO gard_users(user_id, username, first_name)
+            VALUES($1, $2, $3)
             ON CONFLICT(user_id) DO UPDATE SET
-                username = excluded.username,
-                first_name = excluded.first_name
-        """, (user_id, username, first_name))
-
-        await db.commit()
-
-
-async def get_total_users():
-    async with aiosqlite.connect(DATABASE_PATH) as db:
-        cursor = await db.execute(
-            "SELECT COUNT(*) FROM users"
-        )
-        result = await cursor.fetchone()
-        return result[0]
-
-
-async def get_all_user_ids():
-    async with aiosqlite.connect(DATABASE_PATH) as db:
-        cursor = await db.execute(
-            "SELECT user_id FROM users WHERE is_blocked = 0"
-        )
-        rows = await cursor.fetchall()
-        return [row[0] for row in rows]
-
-
-async def mark_user_blocked(user_id):
-    async with aiosqlite.connect(DATABASE_PATH) as db:
-        await db.execute(
-            "UPDATE users SET is_blocked = 1 WHERE user_id = ?",
-            (user_id,)
-        )
-        await db.commit()
-
-
-async def mark_user_active(user_id):
-    async with aiosqlite.connect(DATABASE_PATH) as db:
-        await db.execute(
-            "UPDATE users SET is_blocked = 0 WHERE user_id = ?",
-            (user_id,)
-        )
-        await db.commit()
+                username=EXCLUDED.username,
+                first_name=EXCLUDED.first_name,
+                last_seen=NOW(),
+                is_blocked=FALSE
+        """, user_id, username, first_name)
 
 
 async def get_user_stats():
-    async with aiosqlite.connect(DATABASE_PATH) as db:
-        cursor = await db.execute("""
+    async with _pool.acquire() as c:
+        r = await c.fetchrow("""
             SELECT
-                COUNT(*),
-                SUM(CASE WHEN is_blocked = 0 THEN 1 ELSE 0 END),
-                SUM(CASE WHEN is_blocked = 1 THEN 1 ELSE 0 END),
-                SUM(
-                    CASE
-                        WHEN joined_at >= datetime('now', '-1 day')
-                        THEN 1 ELSE 0
-                    END
-                )
-            FROM users
+                COUNT(*) AS total,
+                COUNT(*) FILTER (WHERE is_blocked=FALSE) AS active,
+                COUNT(*) FILTER (WHERE is_blocked=TRUE) AS blocked,
+                COUNT(*) FILTER (
+                    WHERE joined_at >= NOW()-INTERVAL '24 hours'
+                ) AS new_24h
+            FROM gard_users
         """)
-
-        row = await cursor.fetchone()
-
-        return {
-            "total": row[0] or 0,
-            "active": row[1] or 0,
-            "blocked": row[2] or 0,
-            "new_24h": row[3] or 0
-        }
+        return dict(r)
 
 
-# ---------------- FORCE CHANNELS ----------------
+async def get_total_users():
+    s = await get_user_stats()
+    return s["total"]
+
+
+async def get_all_user_ids():
+    async with _pool.acquire() as c:
+        rows = await c.fetch(
+            "SELECT user_id FROM gard_users WHERE is_blocked=FALSE"
+        )
+        return [r["user_id"] for r in rows]
+
+
+async def mark_user_blocked(user_id):
+    async with _pool.acquire() as c:
+        await c.execute(
+            "UPDATE gard_users SET is_blocked=TRUE WHERE user_id=$1",
+            user_id
+        )
+
 
 async def get_force_channels():
-    async with aiosqlite.connect(DATABASE_PATH) as db:
-        db.row_factory = aiosqlite.Row
-
-        cursor = await db.execute("""
+    async with _pool.acquire() as c:
+        rows = await c.fetch("""
             SELECT channel_id, channel_name, invite_link, position
-            FROM channels
-            WHERE channel_type = 'force'
-            ORDER BY position ASC
+            FROM gard_channels
+            WHERE channel_type='force'
+            ORDER BY position
         """)
-
-        return await cursor.fetchall()
+        return [dict(r) for r in rows]
 
 
 async def add_force_channel(channel_id, channel_name, invite_link):
-    async with aiosqlite.connect(DATABASE_PATH) as db:
-
-        cursor = await db.execute("""
-            SELECT COUNT(*)
-            FROM channels
-            WHERE channel_type = 'force'
+    async with _pool.acquire() as c:
+        count = await c.fetchval("""
+            SELECT COUNT(*) FROM gard_channels
+            WHERE channel_type='force'
         """)
-
-        count = (await cursor.fetchone())[0]
 
         if count >= 4:
             return False, "Maximum 4 force channels allowed."
 
-        cursor = await db.execute("""
-            SELECT channel_id
-            FROM channels
-            WHERE channel_id = ?
-        """, (channel_id,))
+        exists = await c.fetchval(
+            "SELECT 1 FROM gard_channels WHERE channel_id=$1",
+            channel_id
+        )
 
-        if await cursor.fetchone():
-            return False, "This channel already exists."
+        if exists:
+            return False, "This channel is already configured."
 
-        await db.execute("""
-            INSERT INTO channels (
-                channel_id,
-                channel_name,
-                invite_link,
-                channel_type,
-                position
+        await c.execute("""
+            INSERT INTO gard_channels(
+                channel_id, channel_name, invite_link,
+                channel_type, position
             )
-            VALUES (?, ?, ?, 'force', ?)
-        """, (channel_id, channel_name, invite_link, count + 1))
-
-        await db.commit()
+            VALUES($1, $2, $3, 'force', $4)
+        """, channel_id, channel_name, invite_link, count + 1)
 
         return True, "Channel added successfully."
 
 
+async def update_force_channel(channel_id, channel_name, invite_link):
+    async with _pool.acquire() as c:
+        result = await c.execute("""
+            UPDATE gard_channels
+            SET channel_name=$1, invite_link=$2
+            WHERE channel_id=$3 AND channel_type='force'
+        """, channel_name, invite_link, channel_id)
+
+        return result.endswith("1")
+
+
 async def remove_force_channel(channel_id):
-    async with aiosqlite.connect(DATABASE_PATH) as db:
+    async with _pool.acquire() as c:
+        await c.execute("""
+            DELETE FROM gard_channels
+            WHERE channel_id=$1 AND channel_type='force'
+        """, channel_id)
 
-        await db.execute("""
-            DELETE FROM channels
-            WHERE channel_id = ? AND channel_type = 'force'
-        """, (channel_id,))
-
-        cursor = await db.execute("""
-            SELECT channel_id
-            FROM channels
-            WHERE channel_type = 'force'
-            ORDER BY position ASC
+        rows = await c.fetch("""
+            SELECT channel_id FROM gard_channels
+            WHERE channel_type='force'
+            ORDER BY position, channel_id
         """)
 
-        rows = await cursor.fetchall()
+        for i, r in enumerate(rows, 1):
+            await c.execute("""
+                UPDATE gard_channels SET position=$1
+                WHERE channel_id=$2
+            """, i, r["channel_id"])
 
-        for position, row in enumerate(rows, start=1):
-            await db.execute("""
-                UPDATE channels
-                SET position = ?
-                WHERE channel_id = ?
-            """, (position, row[0]))
-
-        await db.commit()
-
-
-async def update_force_channel(channel_id, channel_name, invite_link):
-    async with aiosqlite.connect(DATABASE_PATH) as db:
-        cursor = await db.execute("""
-            UPDATE channels
-            SET channel_name = ?, invite_link = ?
-            WHERE channel_id = ? AND channel_type = 'force'
-        """, (channel_name, invite_link, channel_id))
-
-        await db.commit()
-
-        return cursor.rowcount > 0
+        await c.execute(
+            "DELETE FROM gard_requests WHERE channel_id=$1",
+            channel_id
+        )
 
 
-# ---------------- MAIN CHANNEL ----------------
-
-async def save_main_channel_link(invite_link):
-    async with aiosqlite.connect(DATABASE_PATH) as db:
-        await db.execute("""
-            INSERT INTO settings (key, value)
-            VALUES ('main_channel_invite', ?)
-            ON CONFLICT(key) DO UPDATE SET value = excluded.value
-        """, (invite_link,))
-
-        await db.commit()
+async def save_main_channel_link(link):
+    async with _pool.acquire() as c:
+        await c.execute("""
+            INSERT INTO gard_settings(key, value)
+            VALUES('main_link', $1)
+            ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value
+        """, link)
 
 
 async def get_main_channel_link():
-    async with aiosqlite.connect(DATABASE_PATH) as db:
-        cursor = await db.execute("""
-            SELECT value
-            FROM settings
-            WHERE key = 'main_channel_invite'
+    async with _pool.acquire() as c:
+        return await c.fetchval("""
+            SELECT value FROM gard_settings WHERE key='main_link'
         """)
-
-        row = await cursor.fetchone()
-        return row[0] if row else None
 
 
 async def remove_main_channel_link():
-    async with aiosqlite.connect(DATABASE_PATH) as db:
-        await db.execute("""
-            DELETE FROM settings
-            WHERE key = 'main_channel_invite'
+    async with _pool.acquire() as c:
+        await c.execute("""
+            DELETE FROM gard_settings WHERE key='main_link'
         """)
 
-        await db.commit()
 
-
-# ---------------- INSTRUCTIONS ----------------
-
-async def save_instructions(instructions):
-    async with aiosqlite.connect(DATABASE_PATH) as db:
-        await db.execute("""
-            INSERT INTO settings (key, value)
-            VALUES ('instructions', ?)
-            ON CONFLICT(key) DO UPDATE SET value = excluded.value
-        """, (instructions,))
-
-        await db.commit()
+async def save_instructions(value):
+    async with _pool.acquire() as c:
+        await c.execute("""
+            INSERT INTO gard_settings(key, value)
+            VALUES('instructions', $1)
+            ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value
+        """, value)
 
 
 async def get_instructions():
-    async with aiosqlite.connect(DATABASE_PATH) as db:
-        cursor = await db.execute("""
-            SELECT value
-            FROM settings
-            WHERE key = 'instructions'
-        """)
+    async with _pool.acquire() as c:
+        return await c.fetchval("""
+            SELECT value FROM gard_settings WHERE key='instructions'
+        """) or ""
 
-        row = await cursor.fetchone()
-        return row[0] if row else ""
-
-
-# ---------------- JOIN REQUEST TRACKING ----------------
 
 async def save_user_request(user_id, channel_id):
-    async with aiosqlite.connect(DATABASE_PATH) as db:
-        await db.execute("""
-            INSERT INTO user_requests (
-                user_id,
-                channel_id,
-                request_received
-            )
-            VALUES (?, ?, 1)
-            ON CONFLICT(user_id, channel_id)
-            DO UPDATE SET
-                request_received = 1,
-                received_at = CURRENT_TIMESTAMP
-        """, (user_id, channel_id))
-
-        await db.commit()
+    async with _pool.acquire() as c:
+        await c.execute("""
+            INSERT INTO gard_requests(user_id, channel_id)
+            VALUES($1, $2)
+            ON CONFLICT(user_id, channel_id) DO NOTHING
+        """, user_id, channel_id)
 
 
 async def get_user_requests(user_id):
-    async with aiosqlite.connect(DATABASE_PATH) as db:
-        cursor = await db.execute("""
-            SELECT channel_id
-            FROM user_requests
-            WHERE user_id = ? AND request_received = 1
-        """, (user_id,))
+    async with _pool.acquire() as c:
+        rows = await c.fetch("""
+            SELECT channel_id FROM gard_requests WHERE user_id=$1
+        """, user_id)
+        return [r["channel_id"] for r in rows]
 
-        rows = await cursor.fetchall()
-        return [row[0] for row in rows]
-
-
-# ---------------- USER MESSAGE TRACKING ----------------
 
 async def save_user_message(user_id, chat_id, message_id):
-    key = f"user_message_{user_id}"
-    value = f"{chat_id}:{message_id}"
-
-    async with aiosqlite.connect(DATABASE_PATH) as db:
-        await db.execute("""
-            INSERT INTO settings (key, value)
-            VALUES (?, ?)
-            ON CONFLICT(key) DO UPDATE SET value = excluded.value
-        """, (key, value))
-
-        await db.commit()
+    async with _pool.acquire() as c:
+        await c.execute("""
+            INSERT INTO gard_user_posts(user_id, chat_id, message_id)
+            VALUES($1, $2, $3)
+            ON CONFLICT(user_id) DO UPDATE SET
+                chat_id=EXCLUDED.chat_id,
+                message_id=EXCLUDED.message_id
+        """, user_id, chat_id, message_id)
 
 
 async def get_user_message(user_id):
-    key = f"user_message_{user_id}"
+    async with _pool.acquire() as c:
+        r = await c.fetchrow("""
+            SELECT chat_id, message_id
+            FROM gard_user_posts WHERE user_id=$1
+        """, user_id)
 
-    async with aiosqlite.connect(DATABASE_PATH) as db:
-        cursor = await db.execute("""
-            SELECT value
-            FROM settings
-            WHERE key = ?
-        """, (key,))
+        return (r["chat_id"], r["message_id"]) if r else None
 
-        row = await cursor.fetchone()
 
-        if not row:
-            return None
+async def record_broadcast(total, success, failed):
+    async with _pool.acquire() as c:
+        await c.execute("""
+            INSERT INTO gard_broadcasts(total, success, failed)
+            VALUES($1, $2, $3)
+        """, total, success, failed)
 
-        try:
-            chat_id, message_id = row[0].split(":")
-            return int(chat_id), int(message_id)
-        except (ValueError, AttributeError):
-            return None
+
+async def get_broadcast_stats():
+    async with _pool.acquire() as c:
+        r = await c.fetchrow("""
+            SELECT
+                COUNT(*) AS count,
+                COALESCE(SUM(success), 0) AS success,
+                COALESCE(SUM(failed), 0) AS failed
+            FROM gard_broadcasts
+        """)
+        return dict(r)
