@@ -9,7 +9,11 @@ from aiogram.types import Message, CallbackQuery
 from dotenv import load_dotenv
 
 from database import init_db, save_user, get_total_users
-from keyboards import owner_main_keyboard, back_keyboard
+from keyboards import (
+    owner_main_keyboard,
+    back_keyboard,
+    force_sub_keyboard
+)
 
 load_dotenv()
 
@@ -88,6 +92,14 @@ async def owner_menu_handler(callback: CallbackQuery):
     }
 
     title = sections.get(callback.data)
+
+    if callback.data == "owner_force":
+        await callback.message.edit_text(
+            "FORCE SUBSCRIBE MANAGEMENT",
+            reply_markup=force_sub_keyboard()
+        )
+        await callback.answer()
+        return
 
     if not title:
         await callback.answer()
