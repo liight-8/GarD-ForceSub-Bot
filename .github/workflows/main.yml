@@ -1,0 +1,22 @@
+
+name: GarD Keep Alive
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+
+  workflow_dispatch:
+
+jobs:
+  keep-alive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+
+    steps:
+      - name: Ping GarD Render Service
+        run: |
+          echo "Pinging GarD..."
+          curl --fail --silent --show-error --max-time 120 \
+            "https://gard-forcesub-bot.onrender.com/health"
+          echo ""
+          echo "GarD health check completed."
