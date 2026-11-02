@@ -38,8 +38,7 @@ if not OWNER_ID or not OWNER_ID.isdigit():
 OWNER_ID = int(OWNER_ID)
 
 bot = Bot(token=BOT_TOKEN)
-dp = Dispatcher()
-
+dp = Dispatcher(storage=MemoryStorage())
 
 def is_owner(user_id: int) -> bool:
     return user_id == OWNER_ID
@@ -133,6 +132,24 @@ async def main():
     finally:
         await bot.session.close()
 
+class AddChannelState(StatesGroup):
+    waiting_channel_id = State()
+    waiting_invite_link = State()
 
+async def main():
+    # Existing main function
+    ...
+
+
+class AddChannelState(StatesGroup):
+    waiting_channel_id = State()
+    waiting_invite_link = State()
+
+
+# ADD CHANNEL HANDLERS YAHAN
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
 if __name__ == "__main__":
     asyncio.run(main())
