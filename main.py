@@ -10,11 +10,20 @@ from dotenv import load_dotenv
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.storage.memory import MemoryStorage
-from database import init_db, save_user, get_total_users
+from database import (
+    init_db,
+    save_user,
+    get_total_users,
+    add_force_channel,
+    get_force_channels,
+    remove_force_channel,
+    update_force_channel
+)
 from keyboards import (
     owner_main_keyboard,
     back_keyboard,
-    force_sub_keyboard
+    force_sub_keyboard,
+    channel_select_keyboard
 )
 
 load_dotenv()
