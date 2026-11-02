@@ -2,161 +2,122 @@
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
 
+def kb(rows):
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def b(text, data=None, url=None):
+    return InlineKeyboardButton(
+        text=text,
+        callback_data=data,
+        url=url
+    )
+
+
 def owner_main_keyboard():
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [InlineKeyboardButton(
-                text="Force Subscribe",
-                callback_data="owner_force"
-            )],
-            [InlineKeyboardButton(
-                text="Main Channel",
-                callback_data="owner_main_channel"
-            )],
-            [InlineKeyboardButton(
-                text="Broadcast",
-                callback_data="owner_broadcast"
-            )],
-            [InlineKeyboardButton(
-                text="Edit Instructions",
-                callback_data="owner_instructions"
-            )],
-            [InlineKeyboardButton(
-                text="User Statistics",
-                callback_data="owner_stats"
-            )]
-        ]
-    )
+    return kb([
+        [b('Force Subscribe', 'owner_force')],
+        [b('Main Channel', 'owner_main_channel')],
+        [b('Broadcast', 'owner_broadcast')],
+        [b('Edit Instructions', 'owner_instructions')],
+        [b('User Statistics', 'owner_stats')]
+    ])
 
 
-def back_keyboard(callback_data="owner_back"):
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [InlineKeyboardButton(
-                text="<",
-                callback_data=callback_data
-            )]
-        ]
-    )
+def back_keyboard(callback_data='owner_back'):
+    return kb([
+        [b('<', callback_data)]
+    ])
 
 
 def force_sub_keyboard():
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [InlineKeyboardButton(
-                text="Add Channel",
-                callback_data="force_add"
-            )],
-            [InlineKeyboardButton(
-                text="Edit Channel",
-                callback_data="force_edit"
-            )],
-            [InlineKeyboardButton(
-                text="Remove Channel",
-                callback_data="force_remove"
-            )],
-            [InlineKeyboardButton(
-                text="View Channels",
-                callback_data="force_view"
-            )],
-            [InlineKeyboardButton(
-                text="<",
-                callback_data="owner_back"
-            )]
-        ]
-    )
+    return kb([
+        [b('Add Channel', 'force_add')],
+        [b('Edit Channel', 'force_edit')],
+        [b('Remove Channel', 'force_remove')],
+        [b('View Channels', 'force_view')],
+        [b('<', 'owner_back')]
+    ])
 
 
 def main_channel_keyboard():
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [InlineKeyboardButton(
-                text="Add / Change Main Channel",
-                callback_data="main_channel_set"
-            )],
-            [InlineKeyboardButton(
-                text="Remove Main Channel",
-                callback_data="main_channel_remove"
-            )],
-            [InlineKeyboardButton(
-                text="View Main Channel",
-                callback_data="main_channel_view"
-            )],
-            [InlineKeyboardButton(
-                text="<",
-                callback_data="owner_back"
-            )]
-        ]
-    )
+    return kb([
+        [b('Add / Change Main Channel', 'main_channel_set')],
+        [b('Remove Main Channel', 'main_channel_remove')],
+        [b('View Main Channel', 'main_channel_view')],
+        [b('<', 'owner_back')]
+    ])
 
 
 def broadcast_keyboard():
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [InlineKeyboardButton(
-                text="Start Broadcast",
-                callback_data="broadcast_start"
-            )],
-            [InlineKeyboardButton(
-                text="<",
-                callback_data="owner_back"
-            )]
-        ]
-    )
+    return kb([
+        [b('Start Broadcast', 'broadcast_start')],
+        [b('<', 'owner_back')]
+    ])
 
 
 def instructions_keyboard():
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [InlineKeyboardButton(
-                text="Edit Instructions",
-                callback_data="instructions_edit"
-            )],
-            [InlineKeyboardButton(
-                text="View Instructions",
-                callback_data="instructions_view"
-            )],
-            [InlineKeyboardButton(
-                text="<",
-                callback_data="owner_back"
-            )]
-        ]
-    )
+    return kb([
+        [b('Edit Instructions', 'instructions_edit')],
+        [b('View Instructions', 'instructions_view')],
+        [b('<', 'owner_back')]
+    ])
 
 
 def channel_select_keyboard(channels, action):
-    buttons = []
-
-    for channel in channels:
-        buttons.append([
-            InlineKeyboardButton(
-                text=f"JOIN - {channel['position']} | {channel['channel_name']}",
-                callback_data=f"{action}:{channel['channel_id']}"
+    rows = [
+        [
+            b(
+                f"JOIN - {ch['position']} | {ch['channel_name']}",
+                f"{action}:{ch['channel_id']}"
             )
-        ])
+        ]
+        for ch in channels
+    ]
 
-    buttons.append([
-        InlineKeyboardButton(
-            text="<",
-            callback_data="owner_force"
-        )
-    ])
-
-    return InlineKeyboardMarkup(inline_keyboard=buttons)
+    rows.append([b('<', 'owner_force')])
+    return kb(rows)
 
 
 def broadcast_confirm_keyboard():
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [
-                InlineKeyboardButton(
-                    text="Confirm",
-                    callback_data="broadcast_confirm"
-                ),
-                InlineKeyboardButton(
-                    text="Cancel",
-                    callback_data="broadcast_cancel"
-                )
-            ]
+    return kb([
+        [
+            b('Confirm', 'broadcast_confirm'),
+            b('Cancel', 'broadcast_cancel')
         ]
-    )
+    ])
+
+
+def user_join_keyboard(channels):
+    buttons = [
+        b(f"JOIN - {i}", url=ch['invite_link'])
+        for i, ch in enumerate(channels, 1)
+    ]
+
+    rows = []
+
+    if len(buttons) == 1:
+        rows = [[buttons[0]]]
+
+    elif len(buttons) == 2:
+        rows = [[buttons[0], buttons[1]]]
+
+    elif len(buttons) == 3:
+        rows = [
+            [buttons[0], buttons[1]],
+            [buttons[2]]
+        ]
+
+    elif len(buttons) == 4:
+        rows = [
+            [buttons[0], buttons[1]],
+            [buttons[2], buttons[3]]
+        ]
+
+    return kb(rows)
+
+
+def main_join_keyboard(link):
+    return kb([
+        [b('JOIN', url=link)]
+    ])
