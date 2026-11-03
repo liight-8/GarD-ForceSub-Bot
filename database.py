@@ -1,29 +1,19 @@
-
 import os
 import asyncpg
 from dotenv import load_dotenv
 
 load_dotenv()
-
 DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 _pool = None
 
 
 async def init_db():
     global _pool
-
     if not DATABASE_URL:
-        raise RuntimeError(
-            "DATABASE_URL is missing. Add Supabase Session Pooler URI "
-            "in Render environment variables."
-        )
+        raise RuntimeError("DATABASE_URL is missing in Render environment variables")
 
     _pool = await asyncpg.create_pool(
-        DATABASE_URL,
-        min_size=1,
-        max_size=5,
-        command_timeout=30,
-        ssl="require"
+        DATABASE_URL, min_size=1, max_size=5, command_timeout=30, ssl="require"
     )
 
     async with _pool.acquire() as c:
@@ -37,18 +27,15 @@ async def init_db():
                 is_blocked BOOLEAN NOT NULL DEFAULT FALSE
             )
         """)
-
         await c.execute("""
             CREATE TABLE IF NOT EXISTS gard_channels (
                 channel_id BIGINT PRIMARY KEY,
                 channel_name TEXT NOT NULL,
                 invite_link TEXT NOT NULL,
-                channel_type TEXT NOT NULL
-                    CHECK(channel_type IN ('force','main')),
+                channel_type TEXT NOT NULL CHECK(channel_type IN ('force','main')),
                 position INTEGER NOT NULL DEFAULT 1
             )
         """)
-
         await c.execute("""
             CREATE TABLE IF NOT EXISTS gard_requests (
                 user_id BIGINT NOT NULL,
@@ -57,14 +44,12 @@ async def init_db():
                 PRIMARY KEY(user_id, channel_id)
             )
         """)
-
         await c.execute("""
             CREATE TABLE IF NOT EXISTS gard_settings (
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
             )
         """)
-
         await c.execute("""
             CREATE TABLE IF NOT EXISTS gard_user_posts (
                 user_id BIGINT PRIMARY KEY,
@@ -72,7 +57,6 @@ async def init_db():
                 message_id BIGINT NOT NULL
             )
         """)
-
         await c.execute("""
             CREATE TABLE IF NOT EXISTS gard_broadcasts (
                 id BIGSERIAL PRIMARY KEY,
@@ -80,6 +64,14 @@ async def init_db():
                 total INTEGER NOT NULL DEFAULT 0,
                 success INTEGER NOT NULL DEFAULT 0,
                 failed INTEGER NOT NULL DEFAULT 0
+            )
+        """)
+        await c.execute("""
+            CREATE TABLE IF NOT EXISTS gard_main_invites (
+                user_id BIGINT PRIMARY KEY,
+                channel_id BIGINT NOT NULL,
+                invite_link TEXT NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
             )
         """)
 
@@ -107,207 +99,202 @@ async def save_user(user_id, username=None, first_name=None):
 async def get_user_stats():
     async with _pool.acquire() as c:
         r = await c.fetchrow("""
-            SELECT
-                COUNT(*) AS total,
-                COUNT(*) FILTER (WHERE is_blocked=FALSE) AS active,
-                COUNT(*) FILTER (WHERE is_blocked=TRUE) AS blocked,
-                COUNT(*) FILTER (
-                    WHERE joined_at >= NOW()-INTERVAL '24 hours'
-                ) AS new_24h
+            SELECT COUNT(*) AS total,
+                   COUNT(*) FILTER (WHERE is_blocked=FALSE) AS active,
+                   COUNT(*) FILTER (WHERE is_blocked=TRUE) AS blocked,
+                   COUNT(*) FILTER (WHERE joined_at >= NOW()-INTERVAL '24 hours') AS new_24h
             FROM gard_users
         """)
         return dict(r)
 
 
-async def get_total_users():
-    s = await get_user_stats()
-    return s["total"]
-
-
 async def get_all_user_ids():
     async with _pool.acquire() as c:
-        rows = await c.fetch(
-            "SELECT user_id FROM gard_users WHERE is_blocked=FALSE"
-        )
+        rows = await c.fetch("SELECT user_id FROM gard_users WHERE is_blocked=FALSE")
         return [r["user_id"] for r in rows]
 
 
 async def mark_user_blocked(user_id):
     async with _pool.acquire() as c:
-        await c.execute(
-            "UPDATE gard_users SET is_blocked=TRUE WHERE user_id=$1",
-            user_id
-        )
+        await c.execute("UPDATE gard_users SET is_blocked=TRUE WHERE user_id=$1", user_id)
 
 
 async def get_force_channels():
     async with _pool.acquire() as c:
         rows = await c.fetch("""
             SELECT channel_id, channel_name, invite_link, position
-            FROM gard_channels
-            WHERE channel_type='force'
-            ORDER BY position
+            FROM gard_channels WHERE channel_type='force' ORDER BY position
         """)
         return [dict(r) for r in rows]
 
 
 async def add_force_channel(channel_id, channel_name, invite_link):
     async with _pool.acquire() as c:
-        count = await c.fetchval("""
-            SELECT COUNT(*) FROM gard_channels
-            WHERE channel_type='force'
-        """)
-
-        if count >= 4:
-            return False, "Maximum 4 force channels allowed."
-
-        exists = await c.fetchval(
-            "SELECT 1 FROM gard_channels WHERE channel_id=$1",
-            channel_id
-        )
-
-        if exists:
-            return False, "This channel is already configured."
-
-        await c.execute("""
-            INSERT INTO gard_channels(
-                channel_id, channel_name, invite_link,
-                channel_type, position
-            )
-            VALUES($1, $2, $3, 'force', $4)
-        """, channel_id, channel_name, invite_link, count + 1)
-
+        async with c.transaction():
+            count = await c.fetchval("SELECT COUNT(*) FROM gard_channels WHERE channel_type='force'")
+            if count >= 4:
+                return False, "Maximum 4 force channels allowed."
+            exists = await c.fetchval("SELECT 1 FROM gard_channels WHERE channel_id=$1", channel_id)
+            if exists:
+                return False, "This channel is already configured."
+            await c.execute("""
+                INSERT INTO gard_channels(channel_id, channel_name, invite_link, channel_type, position)
+                VALUES($1, $2, $3, 'force', $4)
+            """, channel_id, channel_name, invite_link, count + 1)
         return True, "Channel added successfully."
 
 
 async def update_force_channel(channel_id, channel_name, invite_link):
     async with _pool.acquire() as c:
         result = await c.execute("""
-            UPDATE gard_channels
-            SET channel_name=$1, invite_link=$2
+            UPDATE gard_channels SET channel_name=$1, invite_link=$2
             WHERE channel_id=$3 AND channel_type='force'
         """, channel_name, invite_link, channel_id)
-
         return result.endswith("1")
 
 
 async def remove_force_channel(channel_id):
     async with _pool.acquire() as c:
-        await c.execute("""
-            DELETE FROM gard_channels
-            WHERE channel_id=$1 AND channel_type='force'
-        """, channel_id)
-
-        rows = await c.fetch("""
-            SELECT channel_id FROM gard_channels
-            WHERE channel_type='force'
-            ORDER BY position, channel_id
-        """)
-
-        for i, r in enumerate(rows, 1):
-            await c.execute("""
-                UPDATE gard_channels SET position=$1
-                WHERE channel_id=$2
-            """, i, r["channel_id"])
-
-        await c.execute(
-            "DELETE FROM gard_requests WHERE channel_id=$1",
-            channel_id
-        )
+        async with c.transaction():
+            await c.execute("DELETE FROM gard_channels WHERE channel_id=$1 AND channel_type='force'", channel_id)
+            await c.execute("DELETE FROM gard_requests WHERE channel_id=$1", channel_id)
+            rows = await c.fetch("SELECT channel_id FROM gard_channels WHERE channel_type='force' ORDER BY position, channel_id")
+            for i, r in enumerate(rows, 1):
+                await c.execute("UPDATE gard_channels SET position=$1 WHERE channel_id=$2", i, r["channel_id"])
 
 
-async def save_main_channel_link(link):
+async def save_main_channel_config(channel_id, link):
     async with _pool.acquire() as c:
-        await c.execute("""
-            INSERT INTO gard_settings(key, value)
-            VALUES('main_link', $1)
-            ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value
-        """, link)
+        async with c.transaction():
+            await c.execute("""
+                INSERT INTO gard_settings(key, value) VALUES('main_channel_id', $1)
+                ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value
+            """, str(channel_id))
+            await c.execute("""
+                INSERT INTO gard_settings(key, value) VALUES('main_link', $1)
+                ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value
+            """, link)
+            # Any old single-use links belong to the previous configuration.
+            await c.execute("DELETE FROM gard_main_invites")
+
+
+async def get_main_channel_id():
+    async with _pool.acquire() as c:
+        value = await c.fetchval("SELECT value FROM gard_settings WHERE key='main_channel_id'")
+        try:
+            return int(value) if value else None
+        except (TypeError, ValueError):
+            return None
 
 
 async def get_main_channel_link():
     async with _pool.acquire() as c:
-        return await c.fetchval("""
-            SELECT value FROM gard_settings WHERE key='main_link'
-        """)
+        return await c.fetchval("SELECT value FROM gard_settings WHERE key='main_link'")
 
 
 async def remove_main_channel_link():
     async with _pool.acquire() as c:
+        async with c.transaction():
+            await c.execute("DELETE FROM gard_settings WHERE key IN ('main_link','main_channel_id')")
+            await c.execute("DELETE FROM gard_main_invites")
+
+
+async def get_all_main_invites():
+    async with _pool.acquire() as c:
+        rows = await c.fetch("SELECT user_id, channel_id, invite_link FROM gard_main_invites")
+        return [dict(r) for r in rows]
+
+
+async def get_user_main_invite(user_id, channel_id):
+    async with _pool.acquire() as c:
+        return await c.fetchval(
+            "SELECT invite_link FROM gard_main_invites WHERE user_id=$1 AND channel_id=$2",
+            user_id, channel_id
+        )
+
+
+async def save_user_main_invite(user_id, channel_id, invite_link):
+    async with _pool.acquire() as c:
         await c.execute("""
-            DELETE FROM gard_settings WHERE key='main_link'
-        """)
+            INSERT INTO gard_main_invites(user_id, channel_id, invite_link)
+            VALUES($1, $2, $3)
+            ON CONFLICT(user_id) DO UPDATE SET
+                channel_id=EXCLUDED.channel_id,
+                invite_link=EXCLUDED.invite_link,
+                created_at=NOW()
+        """, user_id, channel_id, invite_link)
+
+
+async def delete_user_main_invite(user_id):
+    async with _pool.acquire() as c:
+        await c.execute("DELETE FROM gard_main_invites WHERE user_id=$1", user_id)
 
 
 async def save_instructions(value):
     async with _pool.acquire() as c:
         await c.execute("""
-            INSERT INTO gard_settings(key, value)
-            VALUES('instructions', $1)
+            INSERT INTO gard_settings(key, value) VALUES('instructions', $1)
             ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value
         """, value)
 
 
 async def get_instructions():
     async with _pool.acquire() as c:
-        return await c.fetchval("""
-            SELECT value FROM gard_settings WHERE key='instructions'
-        """) or ""
+        return await c.fetchval("SELECT value FROM gard_settings WHERE key='instructions'") or ""
 
 
 async def save_user_request(user_id, channel_id):
     async with _pool.acquire() as c:
         await c.execute("""
-            INSERT INTO gard_requests(user_id, channel_id)
-            VALUES($1, $2)
+            INSERT INTO gard_requests(user_id, channel_id) VALUES($1, $2)
             ON CONFLICT(user_id, channel_id) DO NOTHING
         """, user_id, channel_id)
 
 
+async def delete_user_request(user_id, channel_id):
+    async with _pool.acquire() as c:
+        result = await c.execute("DELETE FROM gard_requests WHERE user_id=$1 AND channel_id=$2", user_id, channel_id)
+        return result.endswith("1")
+
+
+async def has_user_request(user_id, channel_id):
+    async with _pool.acquire() as c:
+        return bool(await c.fetchval(
+            "SELECT 1 FROM gard_requests WHERE user_id=$1 AND channel_id=$2", user_id, channel_id
+        ))
+
+
 async def get_user_requests(user_id):
     async with _pool.acquire() as c:
-        rows = await c.fetch("""
-            SELECT channel_id FROM gard_requests WHERE user_id=$1
-        """, user_id)
+        rows = await c.fetch("SELECT channel_id FROM gard_requests WHERE user_id=$1", user_id)
         return [r["channel_id"] for r in rows]
 
 
 async def save_user_message(user_id, chat_id, message_id):
     async with _pool.acquire() as c:
         await c.execute("""
-            INSERT INTO gard_user_posts(user_id, chat_id, message_id)
-            VALUES($1, $2, $3)
-            ON CONFLICT(user_id) DO UPDATE SET
-                chat_id=EXCLUDED.chat_id,
-                message_id=EXCLUDED.message_id
+            INSERT INTO gard_user_posts(user_id, chat_id, message_id) VALUES($1, $2, $3)
+            ON CONFLICT(user_id) DO UPDATE SET chat_id=EXCLUDED.chat_id, message_id=EXCLUDED.message_id
         """, user_id, chat_id, message_id)
 
 
 async def get_user_message(user_id):
     async with _pool.acquire() as c:
-        r = await c.fetchrow("""
-            SELECT chat_id, message_id
-            FROM gard_user_posts WHERE user_id=$1
-        """, user_id)
-
+        r = await c.fetchrow("SELECT chat_id, message_id FROM gard_user_posts WHERE user_id=$1", user_id)
         return (r["chat_id"], r["message_id"]) if r else None
 
 
 async def record_broadcast(total, success, failed):
     async with _pool.acquire() as c:
-        await c.execute("""
-            INSERT INTO gard_broadcasts(total, success, failed)
-            VALUES($1, $2, $3)
-        """, total, success, failed)
+        await c.execute("INSERT INTO gard_broadcasts(total, success, failed) VALUES($1, $2, $3)", total, success, failed)
 
 
 async def get_broadcast_stats():
     async with _pool.acquire() as c:
         r = await c.fetchrow("""
-            SELECT
-                COUNT(*) AS count,
-                COALESCE(SUM(success), 0) AS success,
-                COALESCE(SUM(failed), 0) AS failed
+            SELECT COUNT(*) AS count,
+                   COALESCE(SUM(success), 0) AS success,
+                   COALESCE(SUM(failed), 0) AS failed
             FROM gard_broadcasts
         """)
         return dict(r)

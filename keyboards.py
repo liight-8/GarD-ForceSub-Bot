@@ -1,4 +1,3 @@
-
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
 
@@ -7,17 +6,14 @@ def kb(rows):
 
 
 def b(text, data=None, url=None):
-    return InlineKeyboardButton(
-        text=text,
-        callback_data=data,
-        url=url
-    )
+    return InlineKeyboardButton(text=text, callback_data=data, url=url)
 
 
 def owner_main_keyboard():
     return kb([
         [b('Force Subscribe', 'owner_force')],
         [b('Main Channel', 'owner_main_channel')],
+        [b('Decline Join Request', 'owner_decline')],
         [b('Broadcast', 'owner_broadcast')],
         [b('Edit Instructions', 'owner_instructions')],
         [b('User Statistics', 'owner_stats')]
@@ -25,9 +21,7 @@ def owner_main_keyboard():
 
 
 def back_keyboard(callback_data='owner_back'):
-    return kb([
-        [b('<', callback_data)]
-    ])
+    return kb([[b('<', callback_data)]])
 
 
 def force_sub_keyboard():
@@ -50,10 +44,7 @@ def main_channel_keyboard():
 
 
 def broadcast_keyboard():
-    return kb([
-        [b('Start Broadcast', 'broadcast_start')],
-        [b('<', 'owner_back')]
-    ])
+    return kb([[b('Start Broadcast', 'broadcast_start')], [b('<', 'owner_back')]])
 
 
 def instructions_keyboard():
@@ -65,59 +56,22 @@ def instructions_keyboard():
 
 
 def channel_select_keyboard(channels, action):
-    rows = [
-        [
-            b(
-                f"JOIN - {ch['position']} | {ch['channel_name']}",
-                f"{action}:{ch['channel_id']}"
-            )
-        ]
-        for ch in channels
-    ]
-
+    rows = [[b(f"JOIN - {ch['position']} | {ch['channel_name']}", f"{action}:{ch['channel_id']}")] for ch in channels]
     rows.append([b('<', 'owner_force')])
     return kb(rows)
 
 
 def broadcast_confirm_keyboard():
-    return kb([
-        [
-            b('Confirm', 'broadcast_confirm'),
-            b('Cancel', 'broadcast_cancel')
-        ]
-    ])
+    return kb([[b('Confirm', 'broadcast_confirm'), b('Cancel', 'broadcast_cancel')]])
 
 
 def user_join_keyboard(channels):
-    buttons = [
-        b(f"JOIN - {i}", url=ch['invite_link'])
-        for i, ch in enumerate(channels, 1)
-    ]
-
+    buttons = [b(f"JOIN - {ch['position']}", url=ch['invite_link']) for ch in channels]
     rows = []
-
-    if len(buttons) == 1:
-        rows = [[buttons[0]]]
-
-    elif len(buttons) == 2:
-        rows = [[buttons[0], buttons[1]]]
-
-    elif len(buttons) == 3:
-        rows = [
-            [buttons[0], buttons[1]],
-            [buttons[2]]
-        ]
-
-    elif len(buttons) == 4:
-        rows = [
-            [buttons[0], buttons[1]],
-            [buttons[2], buttons[3]]
-        ]
-
+    for i in range(0, len(buttons), 2):
+        rows.append(buttons[i:i + 2])
     return kb(rows)
 
 
 def main_join_keyboard(link):
-    return kb([
-        [b('JOIN', url=link)]
-    ])
+    return kb([[b('JOIN', url=link)]])
