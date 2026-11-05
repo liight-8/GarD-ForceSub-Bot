@@ -960,7 +960,7 @@ async def ending_edit(callback: CallbackQuery, state: FSMContext):
     await state.set_state(Flow.ending_text)
     await callback.message.edit_text(
         "OUTRO\n\n"
-        "Write the closing or ending note that will appear at the bottom of posts/messages.",
+        "Write the closing or ending note that will appear at the last outro.",
         reply_markup=back_keyboard("owner_ending_text")
     )
     await callback.answer()
