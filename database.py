@@ -136,7 +136,7 @@ async def get_user_stats():
 
 async def get_all_user_ids():
     async with _pool.acquire() as c:
-        rows = await c.fetch("SELECT user_id FROM gard_users WHERE is_blocked=FALSE")
+        rows = await c.fetch("SELECT user_id FROM gard_users ORDER BY joined_at, user_id")
         return [r["user_id"] for r in rows]
 
 
@@ -551,3 +551,12 @@ async def get_broadcast_history(limit=10):
 
 async def get_broadcast_overview():
     return await get_broadcast_stats()
+
+
+async def get_broadcast_history_item(broadcast_id):
+    async with _pool.acquire() as c:
+        row = await c.fetchrow("""
+            SELECT id, sent_at, total, success, failed
+            FROM gard_broadcasts WHERE id=$1
+        """, broadcast_id)
+        return dict(row) if row else None
