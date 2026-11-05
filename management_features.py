@@ -104,9 +104,10 @@ def feature_router(bot: Bot, owner_id: int) -> Router:
         await call.answer()
 
     @router.callback_query(F.data == "stats_users")
-    async def stats_users(call: CallbackQuery):
+    async def stats_users(call: CallbackQuery, state: FSMContext):
         if not owner(call.from_user.id):
             return await call.answer("Access denied", show_alert=True)
+        await state.clear()
         await show_users(call.message, 1)
         await call.answer()
 
@@ -350,6 +351,8 @@ async def scheduled_broadcast_worker(bot: Bot):
                 failed = 0
                 error_text = None
                 links = post.get("links") or []
+                if isinstance(links, str):
+                    links = json.loads(links)
                 markup = None
                 if links:
                     rows = []
