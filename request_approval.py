@@ -43,9 +43,9 @@ def request_approval_router(bot: Bot, owner_id: int) -> Router:
     async def show_panel(message):
         await message.edit_text(
             "REQUEST APPROVAL\n\n"
-            "Add channels whose join requests should be approved automatically. "
-            "The bot must be an administrator with Invite Users permission.\n\n"
-            "Stats shows successful joins recorded by this bot and the channel's current member count.",
+            "Add a channel. Bot needs admin + Invite Users permission.\n"
+            "Requests from its Join Request link are auto-approved.\n"
+            "Stats: bot-recorded joins and current members.",
             reply_markup=request_approval_panel_keyboard()
         )
 
@@ -57,9 +57,9 @@ def request_approval_router(bot: Bot, owner_id: int) -> Router:
         await state.set_state(RequestApprovalFlow.channel_id)
         await call.message.edit_text(
             "NEW CHANNEL\n\n"
-            "Send the numeric Channel ID (example: -1001234567890).\n"
-            "The bot must be an administrator with Invite Users permission. "
-            "A Join Request invite link will be generated automatically.",
+            "Send the Channel ID (example: -1001234567890).\n"
+            "Bot must be admin with Invite Users permission.\n"
+            "A Join Request link will be created automatically.",
             reply_markup=keyboard([[button("Back", "ra:back")]])
         )
         await call.answer()
@@ -225,5 +225,9 @@ async def process_request_approval_join(bot: Bot, request: ChatJoinRequest) -> b
         log.exception("Request Approval auto-approval failed for %s in %s", user.id, channel_id)
         return True
     await db.record_request_approval_join(channel_id, user.id)
+    try:
+        await bot.send_message(user.id, "Welcome.....! Request Approved ✅")
+    except Exception as exc:
+        log.info("Could not DM approval confirmation to user %s: %s", user.id, exc)
     log.info("Request Approval approved user %s in channel %s", user.id, channel_id)
     return True
