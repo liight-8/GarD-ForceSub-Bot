@@ -235,7 +235,8 @@ def feature_router(bot: Bot, owner_id: int) -> Router:
         await state.set_state(FeatureFlow.schedule_links)
         await message.answer(
             "Optional URL buttons: one per line as Button Name | https://example.com\n"
-            "Maximum 8 buttons. Send SKIP for no buttons."
+            "Maximum 8 buttons. Send SKIP for no buttons.",
+            reply_markup=back_keyboard("owner_broadcast")
         )
 
     @router.message(FeatureFlow.schedule_links)
@@ -258,7 +259,8 @@ def feature_router(bot: Bot, owner_id: int) -> Router:
         await state.set_state(FeatureFlow.schedule_time)
         await message.answer(
             "Send schedule date and time in India time (IST):\n"
-            "YYYY-MM-DD HH:MM\nExample: 2026-11-06 18:30"
+            "YYYY-MM-DD HH:MM\nExample: 2026-11-06 18:30",
+            reply_markup=back_keyboard("owner_broadcast")
         )
 
     @router.message(FeatureFlow.schedule_time)
