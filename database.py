@@ -74,6 +74,15 @@ async def init_db():
                 created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
             )
         """)
+        await c.execute("""
+            CREATE TABLE IF NOT EXISTS gard_main_requests (
+                user_id BIGINT PRIMARY KEY,
+                channel_id BIGINT NOT NULL,
+                invite_link TEXT,
+                requested_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+        """)
+        await c.execute("ALTER TABLE gard_main_invites ADD COLUMN IF NOT EXISTS invite_mode TEXT NOT NULL DEFAULT 'legacy'")
 
 
 async def close_db():
@@ -174,8 +183,9 @@ async def save_main_channel_config(channel_id, link):
                 INSERT INTO gard_settings(key, value) VALUES('main_link', $1)
                 ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value
             """, link)
-            # Any old single-use links belong to the previous configuration.
+            # Revoke/forget links and pending requests tied to the previous Main Channel.
             await c.execute("DELETE FROM gard_main_invites")
+            await c.execute("DELETE FROM gard_main_requests")
 
 
 async def get_main_channel_id():
@@ -197,11 +207,18 @@ async def remove_main_channel_link():
         async with c.transaction():
             await c.execute("DELETE FROM gard_settings WHERE key IN ('main_link','main_channel_id')")
             await c.execute("DELETE FROM gard_main_invites")
+            await c.execute("DELETE FROM gard_main_requests")
 
 
 async def get_all_main_invites():
     async with _pool.acquire() as c:
-        rows = await c.fetch("SELECT user_id, channel_id, invite_link FROM gard_main_invites")
+        rows = await c.fetch("SELECT user_id, channel_id, invite_link, invite_mode FROM gard_main_invites")
+        return [dict(r) for r in rows]
+
+
+async def get_legacy_main_invites():
+    async with _pool.acquire() as c:
+        rows = await c.fetch("SELECT user_id, channel_id, invite_link FROM gard_main_invites WHERE invite_mode='legacy'")
         return [dict(r) for r in rows]
 
 
@@ -216,11 +233,12 @@ async def get_user_main_invite(user_id, channel_id):
 async def save_user_main_invite(user_id, channel_id, invite_link):
     async with _pool.acquire() as c:
         await c.execute("""
-            INSERT INTO gard_main_invites(user_id, channel_id, invite_link)
-            VALUES($1, $2, $3)
+            INSERT INTO gard_main_invites(user_id, channel_id, invite_link, invite_mode)
+            VALUES($1, $2, $3, 'request')
             ON CONFLICT(user_id) DO UPDATE SET
                 channel_id=EXCLUDED.channel_id,
                 invite_link=EXCLUDED.invite_link,
+                invite_mode='request',
                 created_at=NOW()
         """, user_id, channel_id, invite_link)
 
@@ -298,3 +316,57 @@ async def get_broadcast_stats():
             FROM gard_broadcasts
         """)
         return dict(r)
+
+
+async def get_user(user_id):
+    async with _pool.acquire() as c:
+        row = await c.fetchrow("""
+            SELECT user_id, username, first_name, joined_at, last_seen, is_blocked
+            FROM gard_users WHERE user_id=$1
+        """, user_id)
+        return dict(row) if row else None
+
+
+async def save_main_request(user_id, channel_id, invite_link=None):
+    async with _pool.acquire() as c:
+        await c.execute("""
+            INSERT INTO gard_main_requests(user_id, channel_id, invite_link)
+            VALUES($1, $2, $3)
+            ON CONFLICT(user_id) DO UPDATE SET
+                channel_id=EXCLUDED.channel_id,
+                invite_link=EXCLUDED.invite_link,
+                requested_at=NOW()
+        """, user_id, channel_id, invite_link)
+
+
+async def get_main_request(user_id):
+    async with _pool.acquire() as c:
+        row = await c.fetchrow("""
+            SELECT user_id, channel_id, invite_link, requested_at
+            FROM gard_main_requests WHERE user_id=$1
+        """, user_id)
+        return dict(row) if row else None
+
+
+async def delete_main_request(user_id):
+    async with _pool.acquire() as c:
+        await c.execute("DELETE FROM gard_main_requests WHERE user_id=$1", user_id)
+
+
+async def get_users_with_main_requests():
+    async with _pool.acquire() as c:
+        rows = await c.fetch("SELECT user_id FROM gard_main_requests ORDER BY requested_at")
+        return [r["user_id"] for r in rows]
+
+
+async def save_ending_text(value):
+    async with _pool.acquire() as c:
+        await c.execute("""
+            INSERT INTO gard_settings(key, value) VALUES('ending_text', $1)
+            ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value
+        """, value)
+
+
+async def get_ending_text():
+    async with _pool.acquire() as c:
+        return await c.fetchval("SELECT value FROM gard_settings WHERE key='ending_text'") or "Thanks for visiting!\n\nStay tuned for more updates.\n/start"
