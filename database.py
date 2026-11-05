@@ -83,6 +83,23 @@ async def init_db():
             )
         """)
         await c.execute("ALTER TABLE gard_main_invites ADD COLUMN IF NOT EXISTS invite_mode TEXT NOT NULL DEFAULT 'legacy'")
+        await c.execute("""
+            CREATE TABLE IF NOT EXISTS gard_scheduled_posts (
+                id BIGSERIAL PRIMARY KEY,
+                source_chat BIGINT NOT NULL,
+                source_message BIGINT NOT NULL,
+                links JSONB NOT NULL DEFAULT '[]'::jsonb,
+                scheduled_at TIMESTAMPTZ NOT NULL,
+                status TEXT NOT NULL DEFAULT 'scheduled'
+                    CHECK(status IN ('scheduled','sending','sent','cancelled','failed')),
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                sent_at TIMESTAMPTZ,
+                total INTEGER NOT NULL DEFAULT 0,
+                success INTEGER NOT NULL DEFAULT 0,
+                failed INTEGER NOT NULL DEFAULT 0,
+                error TEXT
+            )
+        """)
 
 
 async def close_db():
