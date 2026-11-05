@@ -107,7 +107,7 @@ async def safe_edit(chat_id, message_id, text, markup=None):
 async def user_meets_force_conditions(user_id):
     channels = await db.get_force_channels()
     if not channels:
-        return False
+        return True
     saved = set(await db.get_user_requests(user_id))
     for channel in channels:
         channel_id = channel["channel_id"]
@@ -196,7 +196,7 @@ async def render_user_post(user_id):
         text_parts.append("\n".join(status_lines))
     text = "\n\n".join(text_parts) if text_parts else " "
 
-    if channels and not pending_channels and main_channel_id:
+    if not pending_channels and main_channel_id:
         invite = await db.get_user_main_invite(user_id, main_channel_id)
         if not invite:
             try:
