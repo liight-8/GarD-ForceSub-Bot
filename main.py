@@ -823,25 +823,31 @@ async def chat_member_handler(update):
     user_id = update.new_chat_member.user.id
     channel_id = update.chat.id
     new_member = update.new_chat_member
+    main_channel_id = await db.get_main_channel_id()
 
-    if not member_is_present(new_member):
+    if main_channel_id and channel_id == main_channel_id:
+        if member_is_present(new_member):
+            target = await db.get_user_message(user_id)
+            thank_you = await db.get_ending_text()
+            if target:
+                await safe_edit(target[0], target[1], thank_you, None)
+            else:
+                with suppress(Exception):
+                    await bot.send_message(user_id, thank_you)
+            saved_invite = await db.get_user_main_invite(user_id, main_channel_id)
+            if saved_invite:
+                with suppress(Exception):
+                    await bot.revoke_chat_invite_link(chat_id=main_channel_id, invite_link=saved_invite)
+            await db.delete_user_main_invite(user_id)
+            await db.delete_main_request(user_id)
+        else:
+            # A user left the Main Channel: refresh their latest Strict Entry
+            # page so the Main Channel Join button becomes available again.
+            await db.delete_main_request(user_id)
+            await render_user_post(user_id)
         return
 
-    main_channel_id = await db.get_main_channel_id()
-    if main_channel_id and channel_id == main_channel_id:
-        target = await db.get_user_message(user_id)
-        thank_you = await db.get_ending_text()
-        if target:
-            await safe_edit(target[0], target[1], thank_you, None)
-        else:
-            with suppress(Exception):
-                await bot.send_message(user_id, thank_you)
-        saved_invite = await db.get_user_main_invite(user_id, main_channel_id)
-        if saved_invite:
-            with suppress(Exception):
-                await bot.revoke_chat_invite_link(chat_id=main_channel_id, invite_link=saved_invite)
-        await db.delete_user_main_invite(user_id)
-        await db.delete_main_request(user_id)
+    if not member_is_present(new_member):
         return
 
     force_ids = {ch["channel_id"] for ch in await db.get_force_channels()}
