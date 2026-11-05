@@ -353,11 +353,18 @@ async def owner_menu(callback: CallbackQuery, state: FSMContext):
         markup = strict_entry_keyboard()
 
     elif key == "owner_force":
-        text = "FORCE SUBSCRIBE MANAGEMENT"
+        text = (
+            "BACKUP CHANNEL\n\n"
+            "Please add the bot as an administrator to your channel with proper permissions. "
+            "You can attach a maximum of 4 channels."
+        )
         markup = force_sub_keyboard()
 
     elif key == "owner_main_channel":
-        text = "MAIN CHANNEL"
+        text = (
+            "TARGET CHANNEL\n\n"
+            "All approved members will be directed to this channel."
+        )
         markup = main_channel_keyboard()
 
     elif key == "owner_decline":
@@ -374,7 +381,7 @@ async def owner_menu(callback: CallbackQuery, state: FSMContext):
         markup = user_decline_keyboard()
 
     elif key == "owner_ending_text":
-        text = "ENDING TEXT"
+        text = "OUTRO"
         markup = ending_text_keyboard()
 
     elif key == "owner_join_request":
@@ -399,7 +406,7 @@ async def owner_menu(callback: CallbackQuery, state: FSMContext):
         markup = broadcast_keyboard()
 
     elif key == "owner_instructions":
-        text = "EDIT INSTRUCTIONS"
+        text = "INTRO"
         markup = instructions_keyboard()
 
     elif key == "owner_stats":
@@ -539,8 +546,10 @@ async def force_add(callback: CallbackQuery, state: FSMContext):
     await state.set_state(Flow.channel_id)
 
     await callback.message.edit_text(
-        "Send the private channel ID (example: -1001234567890).\n\n"
-        "Bot must be administrator with Invite Users permission.",
+        "BACKUP CHANNEL\n\n"
+        "Please add the bot as an administrator to your channel with proper permissions. "
+        "You can attach a maximum of 4 channels.\n\n"
+        "Send the Channel ID (example: -1001234567890).",
         reply_markup=back_keyboard("owner_force")
     )
 
@@ -805,7 +814,9 @@ async def main_set(callback: CallbackQuery, state: FSMContext):
     await state.set_state(Flow.main_link)
 
     await callback.message.edit_text(
-        "Send the Main Channel ID.\n\nExample: -1001234567890\n\nThe bot will generate Join Request links automatically.",
+        "TARGET CHANNEL\n\n"
+        "All approved members will be directed to this channel.\n\n"
+        "Send the Channel ID (example: -1001234567890). The bot will generate Join Request links automatically.",
         reply_markup=back_keyboard("owner_main_channel")
     )
 
@@ -947,7 +958,11 @@ async def ending_edit(callback: CallbackQuery, state: FSMContext):
         return await callback.answer("Access denied", show_alert=True)
     await state.clear()
     await state.set_state(Flow.ending_text)
-    await callback.message.edit_text("Send the Ending Text.", reply_markup=back_keyboard("owner_ending_text"))
+    await callback.message.edit_text(
+        "OUTRO\n\n"
+        "Write the closing or ending note that will appear at the bottom of posts/messages.",
+        reply_markup=back_keyboard("owner_ending_text")
+    )
     await callback.answer()
 
 
@@ -959,7 +974,7 @@ async def ending_save(message: Message, state: FSMContext):
         return await message.answer("Please send text only.")
     await db.save_ending_text(message.text)
     await state.clear()
-    await message.answer("Ending Text saved.", reply_markup=ending_text_keyboard())
+    await message.answer("Outro saved.", reply_markup=ending_text_keyboard())
 
 
 @dp.callback_query(F.data == "ending_view")
@@ -982,8 +997,8 @@ async def instructions_edit(callback: CallbackQuery, state: FSMContext):
     await state.set_state(Flow.instructions)
 
     await callback.message.edit_text(
-        "Send the complete instructions text.\n"
-        "English and Hindi can be in the same message.",
+        "INTRO\n\n"
+        "Write the welcome message that users will receive when they start the bot or join.",
         reply_markup=back_keyboard("owner_instructions")
     )
 
@@ -1005,7 +1020,7 @@ async def instructions_save(message: Message, state: FSMContext):
     await state.clear()
 
     await message.answer(
-        "Instructions saved.",
+        "Intro saved.",
         reply_markup=instructions_keyboard()
     )
 

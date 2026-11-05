@@ -20,8 +20,8 @@ def owner_main_keyboard():
 
 def strict_entry_keyboard():
     return kb([
-        [b("Force Channels", "owner_force"), b("Main Channel", "owner_main_channel")],
-        [b("Start Text", "owner_instructions"), b("Ending Text", "owner_ending_text")],
+        [b("Backup Channel", "owner_force"), b("Target Channel", "owner_main_channel")],
+        [b("Intro", "owner_instructions"), b("Outro", "owner_ending_text")],
         [b("User Decline", "owner_decline")],
         [b("Back", "owner_back")],
     ])
