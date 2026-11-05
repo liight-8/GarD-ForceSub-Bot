@@ -21,6 +21,7 @@ from aiogram.exceptions import TelegramForbiddenError, TelegramBadRequest
 import database as db
 
 from management_features import feature_router, scheduled_broadcast_worker
+from request_approval import request_approval_router
 
 from keyboards import (
     owner_main_keyboard,
@@ -372,7 +373,19 @@ async def owner_menu(callback: CallbackQuery, state: FSMContext):
         text = "ENDING TEXT"
         markup = ending_text_keyboard()
 
-    elif key in ("owner_link_rotate", "owner_hourly_post", "owner_join_request"):
+    elif key == "owner_join_request":
+        text = (
+            "REQUEST APPROVAL\\n\\n"
+            "Review Main Channel join requests received by this bot.\\n"
+            "Choose All User to review every recorded pending request, or Verified User to see users who completed all Force Subscribe requirements.\\n"
+            "Approve or decline each request individually. Bulk actions are not available."
+        )
+        markup = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="All User", callback_data="request_tab:all"), InlineKeyboardButton(text="Verified User", callback_data="request_tab:verified")],
+            [InlineKeyboardButton(text="Back", callback_data="owner_back")]
+        ])
+
+    elif key in ("owner_link_rotate", "owner_hourly_post"):
         text = "This feature is coming soon."
         markup = back_keyboard("owner_back")
 
@@ -1223,6 +1236,7 @@ async def run_http():
 
 # Register the advanced User Management and Broadcast modules.
 dp.include_router(feature_router(bot, OWNER_ID))
+dp.include_router(request_approval_router(bot, OWNER_ID))
 
 
 async def main():
