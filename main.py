@@ -20,6 +20,8 @@ from aiogram.exceptions import TelegramForbiddenError, TelegramBadRequest
 
 import database as db
 
+from management_features import feature_router, scheduled_broadcast_worker
+
 from keyboards import (
     owner_main_keyboard,
     back_keyboard,
@@ -34,7 +36,8 @@ from keyboards import (
     channel_select_keyboard,
     broadcast_confirm_keyboard,
     user_join_keyboard,
-    main_join_keyboard
+    main_join_keyboard,
+    stats_keyboard
 )
 
 load_dotenv()
@@ -324,21 +327,8 @@ async def owner_menu(callback: CallbackQuery, state: FSMContext):
         markup = instructions_keyboard()
 
     elif key == "owner_stats":
-        stats = await db.get_user_stats()
-        broadcasts = await db.get_broadcast_stats()
-
-        text = (
-            f"USER STATISTICS\n\n"
-            f"Total Users: {stats['total']}\n"
-            f"Active Users: {stats['active']}\n"
-            f"Blocked Users: {stats['blocked']}\n"
-            f"New Users (24h): {stats['new_24h']}\n\n"
-            f"Broadcasts: {broadcasts['count']}\n"
-            f"Delivered: {broadcasts['success']}\n"
-            f"Failed: {broadcasts['failed']}"
-        )
-
-        markup = back_keyboard("owner_back")
+        text = "USER MANAGEMENT"
+        markup = stats_keyboard()
 
     else:
         await callback.answer()
@@ -967,6 +957,9 @@ async def broadcast_content(message: Message, state: FSMContext):
     if not is_owner(message.from_user.id):
         return
 
+    if message.content_type not in ("text", "photo", "video", "document", "audio"):
+        return await message.answer("Unsupported content. Send text, photo, video, document or audio. GIF is not supported.")
+
     await state.update_data(
         source_chat=message.chat.id,
         source_message=message.message_id
@@ -1153,8 +1146,13 @@ async def run_http():
     return runner
 
 
+# Register the advanced User Management and Broadcast modules.
+dp.include_router(feature_router(bot, OWNER_ID))
+
+
 async def main():
     await db.init_db()
+    scheduled_task = asyncio.create_task(scheduled_broadcast_worker(bot))
     # Revoke old member_limit=1 links from earlier versions before enabling
     # the new Main Channel Join Request workflow.
     await revoke_saved_main_invites(strict=True, legacy_only=True)
@@ -1170,6 +1168,9 @@ async def main():
         )
 
     finally:
+        scheduled_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await scheduled_task
         await runner.cleanup()
         await db.close_db()
         await bot.session.close()
