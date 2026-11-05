@@ -375,9 +375,9 @@ async def owner_menu(callback: CallbackQuery, state: FSMContext):
 
     elif key == "owner_join_request":
         text = (
-            "REQUEST APPROVAL\\n\\n"
-            "Review Main Channel join requests received by this bot.\\n"
-            "Choose All User to review every recorded pending request, or Verified User to see users who completed all Force Subscribe requirements.\\n"
+            "REQUEST APPROVAL\n\n"
+            "Review Main Channel join requests received by this bot.\n"
+            "Choose All User to review every recorded pending request, or Verified User to see users who completed all Force Subscribe requirements.\n"
             "Approve or decline each request individually. Bulk actions are not available."
         )
         markup = InlineKeyboardMarkup(inline_keyboard=[
