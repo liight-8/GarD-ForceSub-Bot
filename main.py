@@ -235,11 +235,8 @@ async def start_handler(message: Message, state: FSMContext):
         await db.save_user_message(user.id, post.chat.id, post.message_id)
         return
 
-    target = await db.get_user_message(user.id)
-    if target:
-        if await safe_edit(target[0], target[1], "Loading...", None):
-            await render_user_post(user.id)
-            return
+    # Send a fresh copy of the single Strict Entry post for every /start.
+    # All joining instructions, statuses and verification buttons stay on this one message.
     post = await message.answer("Loading...")
     await db.save_user_message(user.id, post.chat.id, post.message_id)
     await render_user_post(user.id)
