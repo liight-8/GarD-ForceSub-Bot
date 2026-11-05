@@ -379,9 +379,9 @@ async def owner_menu(callback: CallbackQuery, state: FSMContext):
 
     elif key == "owner_join_request":
         text = (
-            "REQUEST APPROVAL\\n\\n"
+            "REQUEST APPROVAL\n\n"
             "Add channels whose join requests should be approved automatically. "
-            "The bot must be an administrator with Invite Users permission.\\n\\n"
+            "The bot must be an administrator with Invite Users permission.\n\n"
             "Stats shows successful joins recorded by this bot and the channel's current member count."
         )
         markup = InlineKeyboardMarkup(inline_keyboard=[
