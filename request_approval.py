@@ -42,9 +42,9 @@ def request_approval_router(bot: Bot, owner_id: int) -> Router:
 
     async def show_panel(message):
         await message.edit_text(
-            "REQUEST APPROVAL\\n\\n"
+            "REQUEST APPROVAL\n\n"
             "Add channels whose join requests should be approved automatically. "
-            "The bot must be an administrator with Invite Users permission.\\n\\n"
+            "The bot must be an administrator with Invite Users permission.\n\n"
             "Stats shows successful joins recorded by this bot and the channel's current member count.",
             reply_markup=request_approval_panel_keyboard()
         )
@@ -56,8 +56,8 @@ def request_approval_router(bot: Bot, owner_id: int) -> Router:
         await state.clear()
         await state.set_state(RequestApprovalFlow.channel_id)
         await call.message.edit_text(
-            "NEW CHANNEL\\n\\n"
-            "Send the numeric Channel ID (example: -1001234567890).\\n"
+            "NEW CHANNEL\n\n"
+            "Send the numeric Channel ID (example: -1001234567890).\n"
             "The bot must be an administrator with Invite Users permission. "
             "A Join Request invite link will be generated automatically.",
             reply_markup=keyboard([[button("Back", "ra:back")]])
@@ -99,8 +99,8 @@ def request_approval_router(bot: Bot, owner_id: int) -> Router:
             return await message.answer("Could not create a Join Request link or save this channel. Check bot permissions and try again.")
         await state.clear()
         await message.answer(
-            f"Channel added successfully.\\n\\nName: {chat.title}\\nID: {channel_id}\\n"
-            f"Join Request Link: {invite.invite_link}\\n\\n"
+            f"Channel added successfully.\n\nName: {chat.title}\nID: {channel_id}\n"
+            f"Join Request Link: {invite.invite_link}\n\n"
             "Requests arriving through this link will be approved automatically.",
             reply_markup=request_approval_panel_keyboard()
         )
@@ -122,7 +122,7 @@ def request_approval_router(bot: Bot, owner_id: int) -> Router:
             return await call.answer("No Request Approval channels configured.", show_alert=True)
         rows = [[button(ch["channel_name"][:45], f"ra:remove:{ch['channel_id']}")] for ch in channels]
         rows.append([button("Back", "ra:back")])
-        await call.message.edit_text("REMOVE CHANNEL\\n\\nSelect a channel to remove:", reply_markup=keyboard(rows))
+        await call.message.edit_text("REMOVE CHANNEL\n\nSelect a channel to remove:", reply_markup=keyboard(rows))
         await call.answer()
 
     @router.callback_query(F.data.startswith("ra:remove:"))
@@ -148,7 +148,7 @@ def request_approval_router(bot: Bot, owner_id: int) -> Router:
         rows = [[button(ch["channel_name"][:45], f"ra:remove:{ch['channel_id']}")] for ch in channels]
         rows.append([button("Back", "ra:back")])
         await call.message.edit_text(
-            "REMOVE CHANNEL\\n\\nChannel removed." + ("\\nSelect another channel:" if channels else "\\nNo channels remain."),
+            "REMOVE CHANNEL\n\nChannel removed." + ("\nSelect another channel:" if channels else "\nNo channels remain."),
             reply_markup=keyboard(rows)
         )
 
@@ -157,12 +157,12 @@ def request_approval_router(bot: Bot, owner_id: int) -> Router:
         if not is_owner(call.from_user.id):
             return await call.answer("Access denied.", show_alert=True)
         channels = await db.get_request_approval_channels()
-        text = "VIEW CHANNELS\\n\\n"
+        text = "VIEW CHANNELS\n\n"
         if not channels:
             text += "No Request Approval channels configured."
         else:
             for index, ch in enumerate(channels, 1):
-                text += f"{index}. {ch['channel_name']}\\nID: {ch['channel_id']}\\nJoin Request Link: {ch['invite_link']}\\n\\n"
+                text += f"{index}. {ch['channel_name']}\nID: {ch['channel_id']}\nJoin Request Link: {ch['invite_link']}\n\n"
         await call.message.edit_text(text, reply_markup=keyboard([[button("Back", "ra:back")]]), disable_web_page_preview=True)
         await call.answer()
 
@@ -175,7 +175,7 @@ def request_approval_router(bot: Bot, owner_id: int) -> Router:
             return await call.answer("Add a channel first.", show_alert=True)
         rows = [[button(ch["channel_name"][:45], f"ra:stats:{ch['channel_id']}")] for ch in channels]
         rows.append([button("Back", "ra:back")])
-        await call.message.edit_text("CHANNEL STATS\\n\\nSelect a channel:", reply_markup=keyboard(rows))
+        await call.message.edit_text("CHANNEL STATS\n\nSelect a channel:", reply_markup=keyboard(rows))
         await call.answer()
 
     @router.callback_query(F.data.startswith("ra:stats:"))
@@ -197,8 +197,8 @@ def request_approval_router(bot: Bot, owner_id: int) -> Router:
             log.exception("Could not read current member count for %s", channel_id)
             active_text = "Unavailable (check bot access)"
         await call.message.edit_text(
-            f"CHANNEL STATS\\n\\n{channel['channel_name']}\\n"
-            f"Joined Users: {joined}\\nActive Users: {active_text}",
+            f"CHANNEL STATS\n\n{channel['channel_name']}\n"
+            f"Joined Users: {joined}\nActive Users: {active_text}",
             reply_markup=keyboard([
                 [button("Refresh", f"ra:stats:{channel_id}")],
                 [button("Back to Stats", "ra:stats"), button("Request Approval", "ra:back")]
