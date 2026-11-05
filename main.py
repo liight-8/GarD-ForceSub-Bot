@@ -380,9 +380,9 @@ async def owner_menu(callback: CallbackQuery, state: FSMContext):
     elif key == "owner_join_request":
         text = (
             "REQUEST APPROVAL\n\n"
-            "Add channels whose join requests should be approved automatically. "
-            "The bot must be an administrator with Invite Users permission.\n\n"
-            "Stats shows successful joins recorded by this bot and the channel's current member count."
+            "Add a channel. Bot needs admin + Invite Users permission.\n"
+            "Requests from its Join Request link are auto-approved.\n"
+            "Stats: bot-recorded joins and current members."
         )
         markup = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="New Channel", callback_data="ra:add"), InlineKeyboardButton(text="Remove Channel", callback_data="ra:remove")],
