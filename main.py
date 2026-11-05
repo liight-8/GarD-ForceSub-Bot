@@ -998,3 +998,182 @@ async def broadcast_links(message: Message, state: FSMContext):
 
             label, url = [
                 part.strip()
+                for part in line.split("|", 1)
+            ]
+
+            if not label or not url.startswith("https://"):
+                return await message.answer(
+                    "Each line needs button text and a valid HTTPS URL."
+                )
+
+            links.append((label[:60], url))
+
+        if len(links) > 8:
+            return await message.answer(
+                "Maximum 8 URL buttons."
+            )
+
+    data = await state.get_data()
+
+    await state.update_data(links=links)
+    await state.set_state(Flow.broadcast_confirm)
+
+    await bot.copy_message(
+        message.chat.id,
+        data["source_chat"],
+        data["source_message"]
+    )
+
+    await message.answer(
+        "Broadcast preview above. Confirm to send to all active users.",
+        reply_markup=broadcast_confirm_keyboard()
+    )
+
+
+@dp.callback_query(F.data == "broadcast_cancel")
+async def broadcast_cancel(callback: CallbackQuery, state: FSMContext):
+    if not is_owner(callback.from_user.id):
+        return await callback.answer("Access denied", show_alert=True)
+
+    await state.clear()
+
+    await callback.message.edit_text(
+        "Broadcast cancelled.",
+        reply_markup=broadcast_keyboard()
+    )
+
+    await callback.answer()
+
+
+@dp.callback_query(F.data == "broadcast_confirm")
+async def broadcast_confirm(callback: CallbackQuery, state: FSMContext):
+    if not is_owner(callback.from_user.id):
+        return await callback.answer("Access denied", show_alert=True)
+
+    data = await state.get_data()
+
+    if not data.get("source_message"):
+        return await callback.answer(
+            "Broadcast draft expired. Start again.",
+            show_alert=True
+        )
+
+    user_ids = await db.get_all_user_ids()
+
+    success = 0
+    failed = 0
+
+    links = data.get("links", [])
+    markup = None
+
+    if links:
+        rows = []
+
+        for i in range(0, len(links), 2):
+            rows.append([
+                InlineKeyboardButton(text=label, url=url)
+                for label, url in links[i:i + 2]
+            ])
+
+        markup = InlineKeyboardMarkup(inline_keyboard=rows)
+
+    await callback.message.edit_text(
+        "Broadcast is being sent..."
+    )
+
+    for user_id in user_ids:
+        try:
+            await bot.copy_message(
+                user_id,
+                data["source_chat"],
+                data["source_message"],
+                reply_markup=markup
+            )
+
+            success += 1
+            await asyncio.sleep(0.05)
+
+        except TelegramForbiddenError:
+            failed += 1
+            await db.mark_user_blocked(user_id)
+
+        except Exception:
+            failed += 1
+            log.exception(
+                "Broadcast failed for user %s",
+                user_id
+            )
+
+    await db.record_broadcast(
+        len(user_ids),
+        success,
+        failed
+    )
+
+    await state.clear()
+
+    await callback.message.edit_text(
+        f"Broadcast completed.\n\n"
+        f"Total: {len(user_ids)}\n"
+        f"Delivered: {success}\n"
+        f"Failed: {failed}",
+        reply_markup=broadcast_keyboard()
+    )
+
+    await callback.answer()
+
+
+# HTTP HEALTH CHECK FOR RENDER
+
+async def health(request):
+    return web.json_response({
+        "status": "ok",
+        "bot": "GarD"
+    })
+
+
+async def run_http():
+    app = web.Application()
+
+    app.router.add_get("/", health)
+    app.router.add_get("/health", health)
+
+    runner = web.AppRunner(app)
+
+    await runner.setup()
+
+    site = web.TCPSite(
+        runner,
+        "0.0.0.0",
+        int(os.getenv("PORT", "10000"))
+    )
+
+    await site.start()
+
+    return runner
+
+
+async def main():
+    await db.init_db()
+    # Revoke old member_limit=1 links from earlier versions before enabling
+    # the new Main Channel Join Request workflow.
+    await revoke_saved_main_invites(strict=True, legacy_only=True)
+
+    runner = await run_http()
+
+    try:
+        log.info("GarD bot starting")
+
+        await dp.start_polling(
+            bot,
+            allowed_updates=dp.resolve_used_update_types()
+        )
+
+    finally:
+        await runner.cleanup()
+        await db.close_db()
+        await bot.session.close()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
