@@ -220,7 +220,8 @@ def feature_router(bot: Bot, owner_id: int) -> Router:
         await state.clear()
         await state.set_state(FeatureFlow.schedule_content)
         await call.message.edit_text(
-            "Send the scheduled post now. Supported: text, photo, video, document or audio. GIF is not supported."
+            "Send the scheduled post now. Supported: text, photo, video, document or audio. GIF is not supported.",
+            reply_markup=back_keyboard("owner_broadcast")
         )
         await call.answer()
 
