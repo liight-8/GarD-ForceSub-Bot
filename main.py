@@ -944,8 +944,8 @@ async def broadcast_start(callback: CallbackQuery, state: FSMContext):
 
     await callback.message.edit_text(
         "Send the broadcast message now.\n"
-        "You can send text or a photo with caption.\n"
-        "This message will be copied to users.",
+        "Supported: text, photo, video, document or audio. GIF is not supported.\n"
+        "This message will be copied to all registered users.",
         reply_markup=back_keyboard("owner_broadcast")
     )
 
