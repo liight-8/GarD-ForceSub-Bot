@@ -183,16 +183,24 @@ async def render_user_post(user_id):
             pending_channels.append(channel)
 
     instructions = await db.get_instructions()
-    text_parts = []
-    if instructions:
-        text_parts.append(instructions)
-    if status_lines:
-        text_parts.append("\n".join(status_lines))
+    all_force_done = not pending_channels
+
+    if all_force_done:
+        text_parts = []
+        if status_lines:
+            text_parts.append("\n".join(status_lines))
+        text_parts.append("✅Access Unlocked!\nYou can now join our channel below.")
+    else:
+        text_parts = []
+        if instructions:
+            text_parts.append(instructions)
+        if status_lines:
+            text_parts.append("\n".join(status_lines))
+
     text = "\n\n".join(text_parts) if text_parts else " "
 
-    # Only show the Ending Text when every current Force condition is complete
-    # and the user is already in the Main Channel.
-    if not pending_channels and main_channel_id:
+    # If the user is already in the Main Channel, show the configured ending text.
+    if all_force_done and main_channel_id:
         try:
             main_member = await bot.get_chat_member(main_channel_id, user_id)
             if member_is_present(main_member):
@@ -201,26 +209,32 @@ async def render_user_post(user_id):
         except Exception as exc:
             log.warning("Main Channel membership check failed for user %s: %s", user_id, exc)
 
-    if not pending_channels and main_channel_id:
+    main_invite = None
+    if all_force_done and main_channel_id:
         invite = await db.get_user_main_invite(user_id, main_channel_id)
+        invite_mode = await db.get_user_main_invite_mode(user_id, main_channel_id)
+        # Replace previously issued join-request links with a normal invite link.
+        if invite and invite_mode != "direct":
+            with suppress(Exception):
+                await bot.revoke_chat_invite_link(chat_id=main_channel_id, invite_link=invite)
+            await db.delete_user_main_invite(user_id)
+            invite = None
+
         if not invite:
             try:
                 created = await bot.create_chat_invite_link(
                     chat_id=main_channel_id,
-                    creates_join_request=True,
-                    name=f"GarD-{user_id}"
+                    creates_join_request=False,
+                    name=f"GarD-Direct-{user_id}"
                 )
                 invite = created.invite_link
-                await db.save_user_main_invite(user_id, main_channel_id, invite)
+                await db.save_user_main_invite(user_id, main_channel_id, invite, mode="direct")
             except Exception:
-                log.exception("Could not create Main Channel Join Request link for user %s", user_id)
-                markup = None
-            else:
-                markup = main_join_keyboard(invite)
-        else:
-            markup = main_join_keyboard(invite)
-    else:
-        markup = user_join_keyboard(pending_channels) if pending_channels else None
+                log.exception("Could not create direct Main Channel invite for user %s", user_id)
+        main_invite = invite
+
+    completed_ids = {channel["channel_id"] for channel in channels if channel["channel_id"] not in {c["channel_id"] for c in pending_channels}}
+    markup = user_join_keyboard(channels, completed_ids, main_invite)
 
     await safe_edit(target[0], target[1], text, markup)
 
@@ -246,6 +260,11 @@ async def start_handler(message: Message, state: FSMContext):
     post = await message.answer("Loading...")
     await db.save_user_message(user.id, post.chat.id, post.message_id)
     await render_user_post(user.id)
+
+
+@dp.callback_query(F.data == "force_done")
+async def force_done_callback(callback: CallbackQuery):
+    await callback.answer("Already completed.")
 
 
 @dp.chat_join_request()
