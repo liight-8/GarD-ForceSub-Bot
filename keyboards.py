@@ -5,12 +5,17 @@ def kb(rows):
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
+def wide(rows):
+    """Render each action as a full-width row without changing labels or callbacks."""
+    return kb([[button] for row in rows for button in row])
+
+
 def b(text, data=None, url=None):
     return InlineKeyboardButton(text=text, callback_data=data, url=url)
 
 
 def owner_main_keyboard():
-    return kb([
+    return wide([
         [b("Strict Entry", "owner_strict"), b("Link Rotate", "owner_link_rotate")],
         [b("Hourly Post", "owner_hourly_post"), b("Join Request", "owner_join_request")],
         [b("Broadcast", "owner_broadcast")],
@@ -19,7 +24,7 @@ def owner_main_keyboard():
 
 
 def strict_entry_keyboard():
-    return kb([
+    return wide([
         [b("Force Channels", "owner_force"), b("Main Channel", "owner_main_channel")],
         [b("Start Text", "owner_instructions"), b("Ending Text", "owner_ending_text")],
         [b("User Decline", "owner_decline")],
@@ -32,7 +37,7 @@ def back_keyboard(callback_data="owner_strict"):
 
 
 def force_sub_keyboard():
-    return kb([
+    return wide([
         [b("Add Channel", "force_add"), b("Edit Channel", "force_edit")],
         [b("Remove Channel", "force_remove"), b("View Channels", "force_view")],
         [b("Back", "owner_strict")],
@@ -40,7 +45,7 @@ def force_sub_keyboard():
 
 
 def main_channel_keyboard():
-    return kb([
+    return wide([
         [b("Set Main", "main_channel_set"), b("Remove Main", "main_channel_remove")],
         [b("View Main", "main_channel_view")],
         [b("Back", "owner_strict")],
@@ -48,7 +53,7 @@ def main_channel_keyboard():
 
 
 def broadcast_keyboard():
-    return kb([
+    return wide([
         [b("New Broadcast", "broadcast_start"), b("Scheduled Post", "broadcast_scheduled")],
         [b("Post History", "broadcast_history"), b("Broadcast Stats", "broadcast_stats")],
         [b("Back", "owner_back")],
@@ -56,7 +61,7 @@ def broadcast_keyboard():
 
 
 def stats_keyboard():
-    return kb([
+    return wide([
         [b("Overview", "stats_overview"), b("User Details", "stats_users")],
         [b("Growth Stats", "stats_growth"), b("Activity", "stats_activity")],
         [b("Back", "owner_back")],
@@ -108,25 +113,25 @@ def scheduled_posts_keyboard(posts):
 
 
 def instructions_keyboard():
-    return kb([
+    return wide([
         [b("Edit Text", "instructions_edit"), b("View Text", "instructions_view")],
         [b("Back", "owner_strict")],
     ])
 
 
 def ending_text_keyboard():
-    return kb([
+    return wide([
         [b("Edit Text", "ending_edit"), b("View Text", "ending_view")],
         [b("Back", "owner_strict")],
     ])
 
 
 def user_decline_keyboard():
-    return kb([[b("Decline User", "decline_start")], [b("Back", "owner_strict")]])
+    return wide([[b("Decline User", "decline_start")], [b("Back", "owner_strict")]])
 
 
 def decline_confirm_keyboard():
-    return kb([
+    return wide([
         [b("Confirm", "decline_confirm"), b("Cancel", "decline_cancel")],
         [b("Back", "owner_decline")],
     ])
@@ -147,11 +152,8 @@ def broadcast_confirm_keyboard():
 
 def user_join_keyboard(channels):
     buttons = [b(f"JOIN {ch['position']}", url=ch['invite_link']) for ch in channels]
-    rows = []
-    for i in range(0, len(buttons), 2):
-        rows.append(buttons[i:i + 2])
-    return kb(rows)
-
+    # One button per row gives each JOIN action a wider, easier-to-tap layout.
+    return kb([[button] for button in buttons])
 
 def main_join_keyboard(link):
     return kb([[b("JOIN", url=link)]])
