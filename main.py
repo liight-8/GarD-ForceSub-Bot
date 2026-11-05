@@ -1152,12 +1152,12 @@ dp.include_router(feature_router(bot, OWNER_ID))
 
 async def main():
     await db.init_db()
-    scheduled_task = asyncio.create_task(scheduled_broadcast_worker(bot))
     # Revoke old member_limit=1 links from earlier versions before enabling
     # the new Main Channel Join Request workflow.
     await revoke_saved_main_invites(strict=True, legacy_only=True)
 
     runner = await run_http()
+    scheduled_task = asyncio.create_task(scheduled_broadcast_worker(bot))
 
     try:
         log.info("GarD bot starting")
