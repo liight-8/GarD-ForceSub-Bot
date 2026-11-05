@@ -12,7 +12,7 @@ def b(text, data=None, url=None):
 def owner_main_keyboard():
     return kb([
         [b("Strict Entry", "owner_strict"), b("Link Rotate", "owner_link_rotate")],
-        [b("Hourly Post", "owner_hourly_post"), b("Join Request", "owner_join_request")],
+        [b("Hourly Post", "owner_hourly_post"), b("Request Approval", "owner_join_request")],
         [b("Broadcast", "owner_broadcast")],
         [b("User Stats", "owner_stats")],
     ])

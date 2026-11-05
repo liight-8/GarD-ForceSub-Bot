@@ -21,6 +21,7 @@ from aiogram.exceptions import TelegramForbiddenError, TelegramBadRequest
 import database as db
 
 from management_features import feature_router, scheduled_broadcast_worker
+from request_approval import request_approval_router, process_request_approval_join
 
 from keyboards import (
     owner_main_keyboard,
@@ -309,6 +310,10 @@ async def join_request_handler(request: ChatJoinRequest):
     channel_id = request.chat.id
     await db.save_user(user.id, user.username, user.first_name)
 
+    # Request Approval is handled separately before the existing channel workflows.
+    if await process_request_approval_join(bot, request):
+        return
+
     channels = await db.get_force_channels()
     if any(ch["channel_id"] == channel_id for ch in channels):
         await db.save_user_request(user.id, channel_id)
@@ -372,7 +377,20 @@ async def owner_menu(callback: CallbackQuery, state: FSMContext):
         text = "ENDING TEXT"
         markup = ending_text_keyboard()
 
-    elif key in ("owner_link_rotate", "owner_hourly_post", "owner_join_request"):
+    elif key == "owner_join_request":
+        text = (
+            "REQUEST APPROVAL\n\n"
+            "Add channels whose join requests should be approved automatically. "
+            "The bot must be an administrator with Invite Users permission.\n\n"
+            "Stats shows successful joins recorded by this bot and the channel's current member count."
+        )
+        markup = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="New Channel", callback_data="ra:add"), InlineKeyboardButton(text="Remove Channel", callback_data="ra:remove")],
+            [InlineKeyboardButton(text="View Channel", callback_data="ra:view"), InlineKeyboardButton(text="Stats", callback_data="ra:stats")],
+            [InlineKeyboardButton(text="Back", callback_data="owner_back")]
+        ])
+
+    elif key in ("owner_link_rotate", "owner_hourly_post"):
         text = "This feature is coming soon."
         markup = back_keyboard("owner_back")
 
@@ -1223,6 +1241,7 @@ async def run_http():
 
 # Register the advanced User Management and Broadcast modules.
 dp.include_router(feature_router(bot, OWNER_ID))
+dp.include_router(request_approval_router(bot, OWNER_ID))
 
 
 async def main():
