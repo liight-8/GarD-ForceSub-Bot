@@ -19,3 +19,5 @@ jobs:
         run: pip install -r requirements.txt
       - name: Compile Python files
         run: python -m compileall -q .
+      - name: Import feature modules
+        run: python -c "import database, keyboards, management_features"
