@@ -145,11 +145,20 @@ def broadcast_confirm_keyboard():
     return kb([[b("Confirm", "broadcast_confirm"), b("Cancel", "broadcast_cancel")]])
 
 
-def user_join_keyboard(channels):
-    buttons = [b(f"JOIN {ch['position']}", url=ch['invite_link']) for ch in channels]
+def user_join_keyboard(channels, completed_channel_ids=None, main_link=None):
+    completed_channel_ids = set(completed_channel_ids or [])
+    buttons = []
+    for channel in channels:
+        if channel["channel_id"] in completed_channel_ids:
+            buttons.append(b("DONE", data="force_done"))
+        else:
+            buttons.append(b(f"JOIN {channel['position']}", url=channel["invite_link"]))
+
     rows = []
     for i in range(0, len(buttons), 2):
         rows.append(buttons[i:i + 2])
+    if main_link:
+        rows.append([b("JOIN", url=main_link)])
     return kb(rows)
 
 
