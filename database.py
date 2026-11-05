@@ -83,6 +83,23 @@ async def init_db():
             )
         """)
         await c.execute("ALTER TABLE gard_main_invites ADD COLUMN IF NOT EXISTS invite_mode TEXT NOT NULL DEFAULT 'legacy'")
+        await c.execute("""
+            CREATE TABLE IF NOT EXISTS gard_scheduled_posts (
+                id BIGSERIAL PRIMARY KEY,
+                source_chat BIGINT NOT NULL,
+                source_message BIGINT NOT NULL,
+                links JSONB NOT NULL DEFAULT '[]'::jsonb,
+                scheduled_at TIMESTAMPTZ NOT NULL,
+                status TEXT NOT NULL DEFAULT 'scheduled'
+                    CHECK(status IN ('scheduled','sending','sent','cancelled','failed')),
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                sent_at TIMESTAMPTZ,
+                total INTEGER NOT NULL DEFAULT 0,
+                success INTEGER NOT NULL DEFAULT 0,
+                failed INTEGER NOT NULL DEFAULT 0,
+                error TEXT
+            )
+        """)
 
 
 async def close_db():
@@ -119,7 +136,7 @@ async def get_user_stats():
 
 async def get_all_user_ids():
     async with _pool.acquire() as c:
-        rows = await c.fetch("SELECT user_id FROM gard_users WHERE is_blocked=FALSE")
+        rows = await c.fetch("SELECT user_id FROM gard_users ORDER BY joined_at, user_id")
         return [r["user_id"] for r in rows]
 
 
@@ -370,3 +387,176 @@ async def save_ending_text(value):
 async def get_ending_text():
     async with _pool.acquire() as c:
         return await c.fetchval("SELECT value FROM gard_settings WHERE key='ending_text'") or "Thanks for visiting!\n\nStay tuned for more updates.\n/start"
+
+
+# USER MANAGEMENT, GROWTH ANALYTICS, AND BROADCAST SCHEDULING
+
+async def get_user_page(page=1, page_size=10):
+    page = max(1, int(page))
+    page_size = max(1, min(20, int(page_size)))
+    offset = (page - 1) * page_size
+    async with _pool.acquire() as c:
+        total = await c.fetchval("SELECT COUNT(*) FROM gard_users")
+        rows = await c.fetch("""
+            SELECT user_id, username, first_name, joined_at, last_seen, is_blocked
+            FROM gard_users
+            ORDER BY joined_at DESC, user_id DESC
+            LIMIT $1 OFFSET $2
+        """, page_size, offset)
+        return {"total": total, "page": page, "page_size": page_size,
+                "pages": max(1, (total + page_size - 1) // page_size),
+                "users": [dict(r) for r in rows]}
+
+
+async def search_user_by_id(user_id):
+    return await get_user(user_id)
+
+
+async def get_growth_stats(period="day", limit=14):
+    intervals = {"day": ("1 day", "1 day"), "week": ("1 week", "1 week"), "month": ("1 month", "1 month")}
+    if period not in intervals:
+        period = "day"
+    step = intervals[period][0]
+    limit = max(1, min(90, int(limit)))
+    async with _pool.acquire() as c:
+        rows = await c.fetch("""
+            WITH buckets AS (
+                SELECT date_trunc($1, NOW() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata' - (n * ($2::interval)) AS bucket
+                FROM generate_series($3::int - 1, 0, -1) AS n
+            )
+            SELECT buckets.bucket,
+                   COUNT(g.user_id)::int AS new_users,
+                   (SELECT COUNT(*)::int FROM gard_users u WHERE u.joined_at < buckets.bucket + $2::interval) AS total_users
+            FROM buckets
+            LEFT JOIN gard_users g
+              ON g.joined_at >= buckets.bucket
+             AND g.joined_at < buckets.bucket + $2::interval
+            GROUP BY buckets.bucket
+            ORDER BY buckets.bucket
+        """, "day" if period == "day" else ("week" if period == "week" else "month"), step, limit)
+        return [{"label": r["bucket"].strftime("%d %b"), "new": r["new_users"], "total": r["total_users"]} for r in rows]
+
+
+async def get_user_overview():
+    async with _pool.acquire() as c:
+        row = await c.fetchrow("""
+            SELECT COUNT(*)::int AS total,
+                   COUNT(*) FILTER (WHERE NOT is_blocked)::int AS active,
+                   COUNT(*) FILTER (WHERE is_blocked)::int AS blocked,
+                   COUNT(*) FILTER (WHERE joined_at >= (date_trunc('day', NOW() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata'))::int AS today,
+                   COUNT(*) FILTER (WHERE joined_at >= (date_trunc('week', NOW() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata'))::int AS week,
+                   COUNT(*) FILTER (WHERE joined_at >= (date_trunc('month', NOW() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata'))::int AS month
+            FROM gard_users
+        """)
+        return dict(row)
+
+
+async def create_scheduled_table():
+    async with _pool.acquire() as c:
+        await c.execute("""
+            CREATE TABLE IF NOT EXISTS gard_scheduled_posts (
+                id BIGSERIAL PRIMARY KEY,
+                source_chat BIGINT NOT NULL,
+                source_message BIGINT NOT NULL,
+                links JSONB NOT NULL DEFAULT '[]'::jsonb,
+                scheduled_at TIMESTAMPTZ NOT NULL,
+                status TEXT NOT NULL DEFAULT 'scheduled'
+                    CHECK(status IN ('scheduled','sending','sent','cancelled','failed')),
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                sent_at TIMESTAMPTZ,
+                total INTEGER NOT NULL DEFAULT 0,
+                success INTEGER NOT NULL DEFAULT 0,
+                failed INTEGER NOT NULL DEFAULT 0,
+                error TEXT
+            )
+        """)
+
+
+async def add_scheduled_post(source_chat, source_message, links, scheduled_at):
+    import json
+    async with _pool.acquire() as c:
+        return await c.fetchval("""
+            INSERT INTO gard_scheduled_posts(source_chat, source_message, links, scheduled_at)
+            VALUES($1, $2, $3::jsonb, $4) RETURNING id
+        """, source_chat, source_message, json.dumps(links), scheduled_at)
+
+
+async def get_scheduled_posts(limit=10):
+    async with _pool.acquire() as c:
+        rows = await c.fetch("""
+            SELECT * FROM gard_scheduled_posts
+            WHERE status='scheduled'
+            ORDER BY scheduled_at LIMIT $1
+        """, max(1, min(20, int(limit))))
+        return [dict(r) for r in rows]
+
+
+async def get_scheduled_post(post_id):
+    async with _pool.acquire() as c:
+        row = await c.fetchrow("SELECT * FROM gard_scheduled_posts WHERE id=$1", post_id)
+        return dict(row) if row else None
+
+
+async def cancel_scheduled_post(post_id):
+    async with _pool.acquire() as c:
+        result = await c.execute("""
+            UPDATE gard_scheduled_posts SET status='cancelled'
+            WHERE id=$1 AND status='scheduled'
+        """, post_id)
+        return result.endswith("1")
+
+
+async def claim_due_scheduled_posts():
+    async with _pool.acquire() as c:
+        async with c.transaction():
+            rows = await c.fetch("""
+                SELECT id FROM gard_scheduled_posts
+                WHERE status='scheduled' AND scheduled_at <= NOW()
+                ORDER BY scheduled_at
+                FOR UPDATE SKIP LOCKED LIMIT 5
+            """)
+            ids = [r["id"] for r in rows]
+            if not ids:
+                return []
+            await c.execute("""
+                UPDATE gard_scheduled_posts SET status='sending'
+                WHERE id = ANY($1::bigint[])
+            """, ids)
+            result = await c.fetch("SELECT * FROM gard_scheduled_posts WHERE id = ANY($1::bigint[])", ids)
+            return [dict(r) for r in result]
+
+
+async def finish_scheduled_post(post_id, total, success, failed, error=None):
+    async with _pool.acquire() as c:
+        await c.execute("""
+            UPDATE gard_scheduled_posts
+            SET status=$2, total=$3, success=$4, failed=$5,
+                error=$6, sent_at=NOW()
+            WHERE id=$1
+        """, post_id, "sent" if error is None else "failed", total, success, failed, error)
+        await c.execute("""
+            INSERT INTO gard_broadcasts(total, success, failed)
+            VALUES($1, $2, $3)
+        """, total, success, failed)
+
+
+async def get_broadcast_history(limit=10):
+    async with _pool.acquire() as c:
+        rows = await c.fetch("""
+            SELECT id, sent_at, total, success, failed
+            FROM gard_broadcasts ORDER BY sent_at DESC LIMIT $1
+        """, max(1, min(20, int(limit))))
+        return [dict(r) for r in rows]
+
+
+async def get_broadcast_overview():
+    return await get_broadcast_stats()
+
+
+async def get_broadcast_history_item(broadcast_id):
+    async with _pool.acquire() as c:
+        row = await c.fetchrow("""
+            SELECT id, sent_at, total, success, failed
+            FROM gard_broadcasts WHERE id=$1
+        """, broadcast_id)
+        return dict(row) if row else None

@@ -48,7 +48,63 @@ def main_channel_keyboard():
 
 
 def broadcast_keyboard():
-    return kb([[b("New Broadcast", "broadcast_start")], [b("Back", "owner_back")]])
+    return kb([
+        [b("New Broadcast", "broadcast_start"), b("Scheduled Post", "broadcast_scheduled")],
+        [b("Post History", "broadcast_history"), b("Broadcast Stats", "broadcast_stats")],
+        [b("Back", "owner_back")],
+    ])
+
+
+def stats_keyboard():
+    return kb([
+        [b("Overview", "stats_overview"), b("User Details", "stats_users")],
+        [b("Growth Stats", "stats_growth"), b("Activity", "stats_activity")],
+        [b("Back", "owner_back")],
+    ])
+
+
+def users_page_keyboard(users, page, pages):
+    rows = []
+    for user in users:
+        label = str(user["user_id"])
+        rows.append([b(label, f"stats_profile:{user['user_id']}")])
+    nav = []
+    if page > 1:
+        nav.append(b("Prev", f"stats_page:{page-1}"))
+    if page < pages:
+        nav.append(b("Next", f"stats_page:{page+1}"))
+    if nav:
+        rows.append(nav)
+    rows.append([b("Search ID", "stats_search"), b("Back", "owner_stats")])
+    return kb(rows)
+
+
+def profile_keyboard():
+    return kb([[b("Back", "stats_users")]])
+
+
+def growth_keyboard():
+    return kb([
+        [b("Daily", "stats_growth:day"), b("Weekly", "stats_growth:week")],
+        [b("Monthly", "stats_growth:month")],
+        [b("Back", "owner_stats")],
+    ])
+
+
+def broadcast_history_keyboard(posts):
+    rows = []
+    for post in posts:
+        rows.append([b(f"#{post['id']} {post['sent_at'].strftime('%d %b')}", f"broadcast_history:{post['id']}")])
+    rows.append([b("Back", "owner_broadcast")])
+    return kb(rows)
+
+
+def scheduled_posts_keyboard(posts):
+    rows = [[b("New Schedule", "broadcast_schedule_new")]]
+    for post in posts:
+        rows.append([b(f"Cancel #{post['id']}", f"broadcast_cancel:{post['id']}")])
+    rows.append([b("Back", "owner_broadcast")])
+    return kb(rows)
 
 
 def instructions_keyboard():
