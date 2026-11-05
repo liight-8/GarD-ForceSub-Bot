@@ -421,7 +421,7 @@ async def get_growth_stats(period="day", limit=14):
     async with _pool.acquire() as c:
         rows = await c.fetch("""
             WITH buckets AS (
-                SELECT date_trunc($1, NOW()) - (n * ($2::interval)) AS bucket
+                SELECT date_trunc($1, NOW() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata' - (n * ($2::interval)) AS bucket
                 FROM generate_series($3::int - 1, 0, -1) AS n
             )
             SELECT buckets.bucket,
@@ -443,9 +443,9 @@ async def get_user_overview():
             SELECT COUNT(*)::int AS total,
                    COUNT(*) FILTER (WHERE NOT is_blocked)::int AS active,
                    COUNT(*) FILTER (WHERE is_blocked)::int AS blocked,
-                   COUNT(*) FILTER (WHERE joined_at >= date_trunc('day', NOW()))::int AS today,
-                   COUNT(*) FILTER (WHERE joined_at >= date_trunc('week', NOW()))::int AS week,
-                   COUNT(*) FILTER (WHERE joined_at >= date_trunc('month', NOW()))::int AS month
+                   COUNT(*) FILTER (WHERE joined_at >= (date_trunc('day', NOW() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata'))::int AS today,
+                   COUNT(*) FILTER (WHERE joined_at >= (date_trunc('week', NOW() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata'))::int AS week,
+                   COUNT(*) FILTER (WHERE joined_at >= (date_trunc('month', NOW() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata'))::int AS month
             FROM gard_users
         """)
         return dict(row)
