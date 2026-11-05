@@ -160,15 +160,9 @@ async def render_user_post(user_id):
     if not target:
         return
 
-    if main_channel_id:
-        try:
-            main_member = await bot.get_chat_member(main_channel_id, user_id)
-            if member_is_present(main_member):
-                await safe_edit(target[0], target[1], await db.get_ending_text(), None)
-                return
-        except Exception as exc:
-            log.warning("Main Channel membership check failed for user %s: %s", user_id, exc)
-
+    # Always evaluate the currently configured Force channels first.
+    # This ensures a newly added channel is required on the user's next /start,
+    # even if the user is already a member of the Main Channel.
     received = set(await db.get_user_requests(user_id))
     status_lines = []
     pending_channels = []
@@ -195,6 +189,17 @@ async def render_user_post(user_id):
     if status_lines:
         text_parts.append("\n".join(status_lines))
     text = "\n\n".join(text_parts) if text_parts else " "
+
+    # Only show the Ending Text when every current Force condition is complete
+    # and the user is already in the Main Channel.
+    if not pending_channels and main_channel_id:
+        try:
+            main_member = await bot.get_chat_member(main_channel_id, user_id)
+            if member_is_present(main_member):
+                await safe_edit(target[0], target[1], await db.get_ending_text(), None)
+                return
+        except Exception as exc:
+            log.warning("Main Channel membership check failed for user %s: %s", user_id, exc)
 
     if not pending_channels and main_channel_id:
         invite = await db.get_user_main_invite(user_id, main_channel_id)
@@ -235,11 +240,9 @@ async def start_handler(message: Message, state: FSMContext):
         await db.save_user_message(user.id, post.chat.id, post.message_id)
         return
 
-    target = await db.get_user_message(user.id)
-    if target:
-        if await safe_edit(target[0], target[1], "Loading...", None):
-            await render_user_post(user.id)
-            return
+    # Each /start creates a fresh copy of the same single verification page
+    # below the previous chat messages. All subsequent verification updates
+    # continue editing this newest page, avoiding duplicate progress messages.
     post = await message.answer("Loading...")
     await db.save_user_message(user.id, post.chat.id, post.message_id)
     await render_user_post(user.id)
