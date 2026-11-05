@@ -102,7 +102,7 @@ def broadcast_history_keyboard(posts):
 def scheduled_posts_keyboard(posts):
     rows = [[b("New Schedule", "broadcast_schedule_new")]]
     for post in posts:
-        rows.append([b(f"#{post['id']} {post['scheduled_at'].strftime('%d %b %H:%M')}", f"broadcast_cancel:{post['id']}")])
+        rows.append([b(f"Cancel #{post['id']}", f"broadcast_cancel:{post['id']}")])
     rows.append([b("Back", "owner_broadcast")])
     return kb(rows)
 
