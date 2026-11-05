@@ -1,7 +1,12 @@
 import logging
 
 from aiogram import Router, F, Bot
-from aiogram.types import CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton
+from aiogram.types import (
+    CallbackQuery, Message, InlineKeyboardMarkup, InlineKeyboardButton,
+    ChatJoinRequest
+)
+from aiogram.fsm.state import State, StatesGroup
+from aiogram.fsm.context import FSMContext
 from aiogram.exceptions import TelegramBadRequest
 
 import database as db
@@ -9,179 +14,216 @@ import database as db
 log = logging.getLogger("gard.request_approval")
 
 
+class RequestApprovalFlow(StatesGroup):
+    channel_id = State()
+
+
+def button(label, data):
+    return InlineKeyboardButton(text=label, callback_data=data)
+
+
+def keyboard(rows):
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def request_approval_panel_keyboard():
+    return keyboard([
+        [button("New Channel", "ra:add"), button("Remove Channel", "ra:remove")],
+        [button("View Channel", "ra:view"), button("Stats", "ra:stats")],
+        [button("Back", "owner_back")],
+    ])
+
+
 def request_approval_router(bot: Bot, owner_id: int) -> Router:
     router = Router(name="gard-request-approval")
-    page_size = 8
 
     def is_owner(user_id):
         return user_id == owner_id
 
-    def button(label, data):
-        return InlineKeyboardButton(text=label, callback_data=data)
-
-    def keyboard(rows):
-        return InlineKeyboardMarkup(inline_keyboard=rows)
-
-    async def verified(user_id):
-        channels = await db.get_force_channels()
-        saved = set(await db.get_user_requests(user_id))
-        for channel in channels:
-            channel_id = channel["channel_id"]
-            if channel_id in saved:
-                continue
-            try:
-                member = await bot.get_chat_member(channel_id, user_id)
-                if member.status in ("member", "administrator", "creator"):
-                    continue
-                if member.status == "restricted" and bool(getattr(member, "is_member", False)):
-                    continue
-            except Exception as exc:
-                log.warning("Force verification failed for %s in %s: %s", user_id, channel_id, exc)
-            return False
-        return True
-
-    async def render_list(message, tab="all", page=1):
-        main_channel_id = await db.get_main_channel_id()
-        if not main_channel_id:
-            return await message.edit_text(
-                "REQUEST APPROVAL\n\nSet the Main Channel first.",
-                reply_markup=keyboard([[button("Back", "owner_back")]])
-            )
-
-        user_ids = await db.get_users_with_main_requests()
-        records = []
-        for user_id in user_ids:
-            request = await db.get_main_request(user_id)
-            if not request or request["channel_id"] != main_channel_id:
-                continue
-            is_verified = await verified(user_id)
-            if tab == "verified" and not is_verified:
-                continue
-            user = await db.get_user(user_id)
-            records.append((user_id, request, user, is_verified))
-
-        total = len(records)
-        pages = max(1, (total + page_size - 1) // page_size)
-        page = max(1, min(int(page), pages))
-        selected = records[(page - 1) * page_size:page * page_size]
-
-        description = (
-            "REQUEST APPROVAL\n\n"
-            "Review Main Channel join requests received by this bot. "
-            "All User shows every recorded pending request. "
-            "Verified User shows users who completed all Force Subscribe requirements. "
-            "Approve or decline requests individually. Bulk actions are not available.\n\n"
+    async def show_panel(message):
+        await message.edit_text(
+            "REQUEST APPROVAL\\n\\n"
+            "Add channels whose join requests should be approved automatically. "
+            "The bot must be an administrator with Invite Users permission.\\n\\n"
+            "Stats shows successful joins recorded by this bot and the channel's current member count.",
+            reply_markup=request_approval_panel_keyboard()
         )
-        text = description + f"View: {'All User' if tab == 'all' else 'Verified User'}\n"
-        text += f"Pending requests: {total}\nPage: {page}/{pages}\n\n"
 
-        rows = []
-        for user_id, request, user, is_verified in selected:
-            name = (user or {}).get("first_name") or "User"
-            username = (user or {}).get("username")
-            display = f"{name} (@{username})" if username else name
-            text += f"{display}\nID: {user_id} | {'Verified' if is_verified else 'Not verified'}\n\n"
-            rows.append([
-                button(f"Approve {user_id}", f"request_approve:{user_id}"),
-                button(f"Decline {user_id}", f"request_decline:{user_id}")
+    @router.callback_query(F.data == "ra:add")
+    async def add_start(call: CallbackQuery, state: FSMContext):
+        if not is_owner(call.from_user.id):
+            return await call.answer("Access denied.", show_alert=True)
+        await state.clear()
+        await state.set_state(RequestApprovalFlow.channel_id)
+        await call.message.edit_text(
+            "NEW CHANNEL\\n\\n"
+            "Send the numeric Channel ID (example: -1001234567890).\\n"
+            "The bot must be an administrator with Invite Users permission. "
+            "A Join Request invite link will be generated automatically.",
+            reply_markup=keyboard([[button("Back", "ra:back")]])
+        )
+        await call.answer()
+
+    @router.message(RequestApprovalFlow.channel_id)
+    async def add_channel(message: Message, state: FSMContext):
+        if not is_owner(message.from_user.id):
+            return
+        try:
+            channel_id = int((message.text or "").strip())
+        except ValueError:
+            return await message.answer("Invalid Channel ID. Send a numeric ID such as -1001234567890.")
+        try:
+            chat = await bot.get_chat(channel_id)
+            member = await bot.get_chat_member(channel_id, bot.id)
+        except Exception as exc:
+            log.info("Request Approval channel validation failed for %s: %s", channel_id, exc)
+            return await message.answer("I cannot access this channel. Check the ID and make the bot an administrator.")
+        if member.status not in ("administrator", "creator"):
+            return await message.answer("The bot must be an administrator in this channel.")
+        if member.status == "administrator" and not member.can_invite_users:
+            return await message.answer("Please grant the bot Invite Users permission, then try again.")
+        if await db.get_request_approval_channel(channel_id):
+            return await message.answer("This channel is already configured in Request Approval.")
+        try:
+            invite = await bot.create_chat_invite_link(
+                chat_id=channel_id, name="Request Approval", creates_join_request=True
+            )
+            added = await db.add_request_approval_channel(channel_id, chat.title, invite.invite_link)
+            if not added:
+                from contextlib import suppress
+                with suppress(Exception):
+                    await bot.revoke_chat_invite_link(channel_id, invite.invite_link)
+                return await message.answer("This channel is already configured.")
+        except Exception:
+            log.exception("Could not add Request Approval channel %s", channel_id)
+            return await message.answer("Could not create a Join Request link or save this channel. Check bot permissions and try again.")
+        await state.clear()
+        await message.answer(
+            f"Channel added successfully.\\n\\nName: {chat.title}\\nID: {channel_id}\\n"
+            f"Join Request Link: {invite.invite_link}\\n\\n"
+            "Requests arriving through this link will be approved automatically.",
+            reply_markup=request_approval_panel_keyboard()
+        )
+
+    @router.callback_query(F.data == "ra:back")
+    async def back_panel(call: CallbackQuery, state: FSMContext):
+        if not is_owner(call.from_user.id):
+            return await call.answer("Access denied.", show_alert=True)
+        await state.clear()
+        await show_panel(call.message)
+        await call.answer()
+
+    @router.callback_query(F.data == "ra:remove")
+    async def remove_menu(call: CallbackQuery):
+        if not is_owner(call.from_user.id):
+            return await call.answer("Access denied.", show_alert=True)
+        channels = await db.get_request_approval_channels()
+        if not channels:
+            return await call.answer("No Request Approval channels configured.", show_alert=True)
+        rows = [[button(ch["channel_name"][:45], f"ra:remove:{ch['channel_id']}")] for ch in channels]
+        rows.append([button("Back", "ra:back")])
+        await call.message.edit_text("REMOVE CHANNEL\\n\\nSelect a channel to remove:", reply_markup=keyboard(rows))
+        await call.answer()
+
+    @router.callback_query(F.data.startswith("ra:remove:"))
+    async def remove_one(call: CallbackQuery):
+        if not is_owner(call.from_user.id):
+            return await call.answer("Access denied.", show_alert=True)
+        try:
+            channel_id = int(call.data.rsplit(":", 1)[1])
+        except ValueError:
+            return await call.answer("Invalid channel.", show_alert=True)
+        saved = await db.get_request_approval_channel(channel_id)
+        if not saved:
+            return await call.answer("Channel is no longer configured.", show_alert=True)
+        try:
+            await bot.revoke_chat_invite_link(chat_id=channel_id, invite_link=saved["invite_link"])
+        except TelegramBadRequest as exc:
+            log.warning("Could not revoke Request Approval invite for %s: %s", channel_id, exc)
+        except Exception:
+            log.exception("Invite revoke failed for %s", channel_id)
+        await db.remove_request_approval_channel(channel_id)
+        await call.answer("Channel removed.")
+        channels = await db.get_request_approval_channels()
+        rows = [[button(ch["channel_name"][:45], f"ra:remove:{ch['channel_id']}")] for ch in channels]
+        rows.append([button("Back", "ra:back")])
+        await call.message.edit_text(
+            "REMOVE CHANNEL\\n\\nChannel removed." + ("\\nSelect another channel:" if channels else "\\nNo channels remain."),
+            reply_markup=keyboard(rows)
+        )
+
+    @router.callback_query(F.data == "ra:view")
+    async def view_channels(call: CallbackQuery):
+        if not is_owner(call.from_user.id):
+            return await call.answer("Access denied.", show_alert=True)
+        channels = await db.get_request_approval_channels()
+        text = "VIEW CHANNELS\\n\\n"
+        if not channels:
+            text += "No Request Approval channels configured."
+        else:
+            for index, ch in enumerate(channels, 1):
+                text += f"{index}. {ch['channel_name']}\\nID: {ch['channel_id']}\\nJoin Request Link: {ch['invite_link']}\\n\\n"
+        await call.message.edit_text(text, reply_markup=keyboard([[button("Back", "ra:back")]]), disable_web_page_preview=True)
+        await call.answer()
+
+    @router.callback_query(F.data == "ra:stats")
+    async def stats_menu(call: CallbackQuery):
+        if not is_owner(call.from_user.id):
+            return await call.answer("Access denied.", show_alert=True)
+        channels = await db.get_request_approval_channels()
+        if not channels:
+            return await call.answer("Add a channel first.", show_alert=True)
+        rows = [[button(ch["channel_name"][:45], f"ra:stats:{ch['channel_id']}")] for ch in channels]
+        rows.append([button("Back", "ra:back")])
+        await call.message.edit_text("CHANNEL STATS\\n\\nSelect a channel:", reply_markup=keyboard(rows))
+        await call.answer()
+
+    @router.callback_query(F.data.startswith("ra:stats:"))
+    async def stats_channel(call: CallbackQuery):
+        if not is_owner(call.from_user.id):
+            return await call.answer("Access denied.", show_alert=True)
+        try:
+            channel_id = int(call.data.rsplit(":", 1)[1])
+        except ValueError:
+            return await call.answer("Invalid channel.", show_alert=True)
+        channel = await db.get_request_approval_channel(channel_id)
+        if not channel:
+            return await call.answer("Channel is no longer configured.", show_alert=True)
+        joined = await db.get_request_approval_joined_count(channel_id)
+        try:
+            active = await bot.get_chat_member_count(channel_id)
+            active_text = str(active)
+        except Exception:
+            log.exception("Could not read current member count for %s", channel_id)
+            active_text = "Unavailable (check bot access)"
+        await call.message.edit_text(
+            f"CHANNEL STATS\\n\\n{channel['channel_name']}\\n"
+            f"Joined Users: {joined}\\nActive Users: {active_text}",
+            reply_markup=keyboard([
+                [button("Refresh", f"ra:stats:{channel_id}")],
+                [button("Back to Stats", "ra:stats"), button("Request Approval", "ra:back")]
             ])
-
-        if not selected:
-            text += "No recorded pending requests in this view."
-
-        nav = []
-        if page > 1:
-            nav.append(button("Prev", f"request_page:{tab}:{page-1}"))
-        if page < pages:
-            nav.append(button("Next", f"request_page:{tab}:{page+1}"))
-        if nav:
-            rows.append(nav)
-        rows.append([
-            button("All User", "request_tab:all"),
-            button("Verified User", "request_tab:verified")
-        ])
-        rows.append([button("Refresh", f"request_page:{tab}:{page}"), button("Back", "owner_back")])
-        await message.edit_text(text, reply_markup=keyboard(rows), disable_web_page_preview=True)
-
-    @router.callback_query(F.data == "request_approval_open")
-    async def open_panel(call: CallbackQuery):
-        if not is_owner(call.from_user.id):
-            return await call.answer("Access denied.", show_alert=True)
-        await render_list(call.message, "all", 1)
+        )
         await call.answer()
-
-    @router.callback_query(F.data.startswith("request_tab:"))
-    async def change_tab(call: CallbackQuery):
-        if not is_owner(call.from_user.id):
-            return await call.answer("Access denied.", show_alert=True)
-        tab = call.data.split(":", 1)[1]
-        if tab not in ("all", "verified"):
-            return await call.answer("Invalid view.", show_alert=True)
-        await render_list(call.message, tab, 1)
-        await call.answer()
-
-    @router.callback_query(F.data.startswith("request_page:"))
-    async def change_page(call: CallbackQuery):
-        if not is_owner(call.from_user.id):
-            return await call.answer("Access denied.", show_alert=True)
-        try:
-            _, tab, page = call.data.split(":")
-            page = int(page)
-        except (ValueError, TypeError):
-            return await call.answer("Invalid page.", show_alert=True)
-        if tab not in ("all", "verified"):
-            return await call.answer("Invalid view.", show_alert=True)
-        await render_list(call.message, tab, page)
-        await call.answer()
-
-    @router.callback_query(F.data.startswith("request_approve:"))
-    async def approve_one(call: CallbackQuery):
-        if not is_owner(call.from_user.id):
-            return await call.answer("Access denied.", show_alert=True)
-        try:
-            user_id = int(call.data.split(":", 1)[1])
-        except ValueError:
-            return await call.answer("Invalid user.", show_alert=True)
-        pending = await db.get_main_request(user_id)
-        main_channel_id = await db.get_main_channel_id()
-        if not pending or pending["channel_id"] != main_channel_id:
-            return await call.answer("This request is no longer pending.", show_alert=True)
-        if not await verified(user_id):
-            return await call.answer("User has not completed Force Subscribe requirements.", show_alert=True)
-        try:
-            await bot.approve_chat_join_request(chat_id=main_channel_id, user_id=user_id)
-        except TelegramBadRequest as exc:
-            log.warning("Manual Main Channel approval failed for %s: %s", user_id, exc)
-            return await call.answer("Telegram could not approve this request.", show_alert=True)
-        except Exception:
-            log.exception("Manual Main Channel approval failed for %s", user_id)
-            return await call.answer("Approval failed. Request record kept.", show_alert=True)
-        await db.delete_main_request(user_id)
-        await call.answer("Request approved.")
-        await render_list(call.message, "all", 1)
-
-    @router.callback_query(F.data.startswith("request_decline:"))
-    async def decline_one(call: CallbackQuery):
-        if not is_owner(call.from_user.id):
-            return await call.answer("Access denied.", show_alert=True)
-        try:
-            user_id = int(call.data.split(":", 1)[1])
-        except ValueError:
-            return await call.answer("Invalid user.", show_alert=True)
-        pending = await db.get_main_request(user_id)
-        main_channel_id = await db.get_main_channel_id()
-        if not pending or pending["channel_id"] != main_channel_id:
-            return await call.answer("This request is no longer pending.", show_alert=True)
-        try:
-            await bot.decline_chat_join_request(chat_id=main_channel_id, user_id=user_id)
-        except TelegramBadRequest as exc:
-            log.warning("Main Channel decline failed for %s: %s", user_id, exc)
-            return await call.answer("Telegram could not decline this request.", show_alert=True)
-        except Exception:
-            log.exception("Main Channel decline failed for %s", user_id)
-            return await call.answer("Decline failed. Request record kept.", show_alert=True)
-        await db.delete_main_request(user_id)
-        await call.answer("Request declined.")
-        await render_list(call.message, "all", 1)
 
     return router
+
+
+async def process_request_approval_join(bot: Bot, request: ChatJoinRequest) -> bool:
+    """Auto-approve only channels configured in Request Approval."""
+    channel_id = request.chat.id
+    configured = await db.get_request_approval_channel(channel_id)
+    if not configured:
+        return False
+    user = request.from_user
+    try:
+        await bot.approve_chat_join_request(chat_id=channel_id, user_id=user.id)
+    except TelegramBadRequest as exc:
+        log.warning("Request Approval auto-approval failed for %s in %s: %s", user.id, channel_id, exc)
+        return True
+    except Exception:
+        log.exception("Request Approval auto-approval failed for %s in %s", user.id, channel_id)
+        return True
+    await db.record_request_approval_join(channel_id, user.id)
+    log.info("Request Approval approved user %s in channel %s", user.id, channel_id)
+    return True
