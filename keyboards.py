@@ -75,7 +75,7 @@ def users_page_keyboard(users, page, pages):
         nav.append(b("Next", f"stats_page:{page+1}"))
     if nav:
         rows.append(nav)
-    rows.append([b("Search ID", "stats_search"), b("Back", "stats_users")])
+    rows.append([b("Search ID", "stats_search"), b("Back", "owner_stats")])
     return kb(rows)
 
 
