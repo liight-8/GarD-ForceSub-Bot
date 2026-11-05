@@ -5,9 +5,11 @@ def kb(rows):
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def wide(rows):
-    """Render each action as a full-width row without changing labels or callbacks."""
-    return kb([[button] for row in rows for button in row])
+def visual_label(text):
+    """Use slightly heavier Unicode glyphs while preserving the existing button grid."""
+    normal = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+    bold = "𝗔𝗕𝗖𝗗𝗘𝗙𝗚𝗛𝗜𝗝𝗞𝗟𝗠𝗡𝗢𝗣𝗤𝗥𝗦𝗧𝗨𝗩𝗪𝗫𝗬𝗭𝗮𝗯𝗰𝗱𝗲𝗳𝗴𝗵𝗶𝗷𝗸𝗹𝗺𝗻𝗼𝗽𝗾𝗿𝘀𝘁𝘂𝘃𝘄𝘅𝘆𝘇"
+    return text.translate(str.maketrans(normal, bold))
 
 
 def b(text, data=None, url=None):
@@ -15,20 +17,20 @@ def b(text, data=None, url=None):
 
 
 def owner_main_keyboard():
-    return wide([
-        [b("Strict Entry", "owner_strict"), b("Link Rotate", "owner_link_rotate")],
-        [b("Hourly Post", "owner_hourly_post"), b("Join Request", "owner_join_request")],
-        [b("Broadcast", "owner_broadcast")],
-        [b("User Stats", "owner_stats")],
+    return kb([
+        [b(visual_label("Strict Entry"), "owner_strict"), b(visual_label("Link Rotate"), "owner_link_rotate")],
+        [b(visual_label("Hourly Post"), "owner_hourly_post"), b(visual_label("Join Request"), "owner_join_request")],
+        [b(visual_label("Broadcast"), "owner_broadcast")],
+        [b(visual_label("User Stats"), "owner_stats")],
     ])
 
 
 def strict_entry_keyboard():
-    return wide([
-        [b("Force Channels", "owner_force"), b("Main Channel", "owner_main_channel")],
-        [b("Start Text", "owner_instructions"), b("Ending Text", "owner_ending_text")],
-        [b("User Decline", "owner_decline")],
-        [b("Back", "owner_back")],
+    return kb([
+        [b(visual_label("Force Channels"), "owner_force"), b(visual_label("Main Channel"), "owner_main_channel")],
+        [b(visual_label("Start Text"), "owner_instructions"), b(visual_label("Ending Text"), "owner_ending_text")],
+        [b(visual_label("User Decline"), "owner_decline")],
+        [b(visual_label("Back"), "owner_back")],
     ])
 
 
@@ -37,34 +39,34 @@ def back_keyboard(callback_data="owner_strict"):
 
 
 def force_sub_keyboard():
-    return wide([
-        [b("Add Channel", "force_add"), b("Edit Channel", "force_edit")],
-        [b("Remove Channel", "force_remove"), b("View Channels", "force_view")],
-        [b("Back", "owner_strict")],
+    return kb([
+        [b(visual_label("Add Channel"), "force_add"), b(visual_label("Edit Channel"), "force_edit")],
+        [b(visual_label("Remove Channel"), "force_remove"), b(visual_label("View Channels"), "force_view")],
+        [b(visual_label("Back"), "owner_strict")],
     ])
 
 
 def main_channel_keyboard():
-    return wide([
-        [b("Set Main", "main_channel_set"), b("Remove Main", "main_channel_remove")],
-        [b("View Main", "main_channel_view")],
-        [b("Back", "owner_strict")],
+    return kb([
+        [b(visual_label("Set Main"), "main_channel_set"), b(visual_label("Remove Main"), "main_channel_remove")],
+        [b(visual_label("View Main"), "main_channel_view")],
+        [b(visual_label("Back"), "owner_strict")],
     ])
 
 
 def broadcast_keyboard():
-    return wide([
-        [b("New Broadcast", "broadcast_start"), b("Scheduled Post", "broadcast_scheduled")],
-        [b("Post History", "broadcast_history"), b("Broadcast Stats", "broadcast_stats")],
-        [b("Back", "owner_back")],
+    return kb([
+        [b(visual_label("New Broadcast"), "broadcast_start"), b(visual_label("Scheduled Post"), "broadcast_scheduled")],
+        [b(visual_label("Post History"), "broadcast_history"), b(visual_label("Broadcast Stats"), "broadcast_stats")],
+        [b(visual_label("Back"), "owner_back")],
     ])
 
 
 def stats_keyboard():
-    return wide([
-        [b("Overview", "stats_overview"), b("User Details", "stats_users")],
-        [b("Growth Stats", "stats_growth"), b("Activity", "stats_activity")],
-        [b("Back", "owner_back")],
+    return kb([
+        [b(visual_label("Overview"), "stats_overview"), b(visual_label("User Details"), "stats_users")],
+        [b(visual_label("Growth Stats"), "stats_growth"), b(visual_label("Activity"), "stats_activity")],
+        [b(visual_label("Back"), "owner_back")],
     ])
 
 
@@ -113,27 +115,27 @@ def scheduled_posts_keyboard(posts):
 
 
 def instructions_keyboard():
-    return wide([
-        [b("Edit Text", "instructions_edit"), b("View Text", "instructions_view")],
-        [b("Back", "owner_strict")],
+    return kb([
+        [b(visual_label("Edit Text"), "instructions_edit"), b(visual_label("View Text"), "instructions_view")],
+        [b(visual_label("Back"), "owner_strict")],
     ])
 
 
 def ending_text_keyboard():
-    return wide([
-        [b("Edit Text", "ending_edit"), b("View Text", "ending_view")],
-        [b("Back", "owner_strict")],
+    return kb([
+        [b(visual_label("Edit Text"), "ending_edit"), b(visual_label("View Text"), "ending_view")],
+        [b(visual_label("Back"), "owner_strict")],
     ])
 
 
 def user_decline_keyboard():
-    return wide([[b("Decline User", "decline_start")], [b("Back", "owner_strict")]])
+    return kb([[b(visual_label("Decline User"), "decline_start")], [b(visual_label("Back"), "owner_strict")]])
 
 
 def decline_confirm_keyboard():
-    return wide([
-        [b("Confirm", "decline_confirm"), b("Cancel", "decline_cancel")],
-        [b("Back", "owner_decline")],
+    return kb([
+        [b(visual_label("Confirm"), "decline_confirm"), b(visual_label("Cancel"), "decline_cancel")],
+        [b(visual_label("Back"), "owner_decline")],
     ])
 
 
@@ -151,9 +153,12 @@ def broadcast_confirm_keyboard():
 
 
 def user_join_keyboard(channels):
-    buttons = [b(f"JOIN {ch['position']}", url=ch['invite_link']) for ch in channels]
-    # One button per row gives each JOIN action a wider, easier-to-tap layout.
-    return kb([[button] for button in buttons])
+    buttons = [b(visual_label(f"JOIN {ch['position']}"), url=ch['invite_link']) for ch in channels]
+    rows = []
+    for i in range(0, len(buttons), 2):
+        rows.append(buttons[i:i + 2])
+    return kb(rows)
+
 
 def main_join_keyboard(link):
-    return kb([[b("JOIN", url=link)]])
+    return kb([[b(visual_label("JOIN"), url=link)]])
