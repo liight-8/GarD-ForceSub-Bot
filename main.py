@@ -103,6 +103,37 @@ async def safe_edit(chat_id, message_id, text, markup=None):
         log.exception("Could not edit message")
         return False
 
+async def remove_main_button_after_five_minutes(user_id, chat_id, message_id, main_channel_id, invite_link):
+    """Keep the Main Channel button on the thank-you post for five minutes."""
+    await asyncio.sleep(300)
+    try:
+        await bot.edit_message_reply_markup(
+            chat_id=chat_id,
+            message_id=message_id,
+            reply_markup=None
+        )
+    except TelegramBadRequest as exc:
+        if "message is not modified" not in str(exc).lower():
+            log.warning("Could not remove temporary Main Channel button for %s: %s", user_id, exc)
+    except Exception:
+        log.exception("Could not remove temporary Main Channel button for %s", user_id)
+
+    # Revoke the temporary request link only if the user is still in the Main
+    # Channel. If they left during the five-minute window, keep it available
+    # for the refreshed verification page.
+    try:
+        member = await bot.get_chat_member(main_channel_id, user_id)
+        if member_is_present(member):
+            if invite_link:
+                with suppress(Exception):
+                    await bot.revoke_chat_invite_link(
+                        chat_id=main_channel_id,
+                        invite_link=invite_link
+                    )
+            await db.delete_user_main_invite(user_id)
+    except Exception:
+        log.exception("Could not finalize temporary Main Channel invite for %s", user_id)
+
 
 async def user_meets_force_conditions(user_id):
     channels = await db.get_force_channels()
@@ -183,16 +214,22 @@ async def render_user_post(user_id):
             pending_channels.append(channel)
 
     instructions = await db.get_instructions()
-    text_parts = []
-    if instructions:
-        text_parts.append(instructions)
-    if status_lines:
-        text_parts.append("\n".join(status_lines))
-    text = "\n\n".join(text_parts) if text_parts else " "
+    all_force_done = not pending_channels
 
-    # Only show the Ending Text when every current Force condition is complete
-    # and the user is already in the Main Channel.
-    if not pending_channels and main_channel_id:
+    if all_force_done:
+        # Advance this same saved message to the unlocked stage.
+        # Do not repeat Force-channel status rows or DONE buttons on this stage.
+        text = "✅Access Unlocked!\nYou can now join our channel below."
+    else:
+        text_parts = []
+        if instructions:
+            text_parts.append(instructions)
+        if status_lines:
+            text_parts.append("\n".join(status_lines))
+        text = "\n\n".join(text_parts) if text_parts else " "
+
+    # If the user is already in the Main Channel, show the configured ending text.
+    if all_force_done and main_channel_id:
         try:
             main_member = await bot.get_chat_member(main_channel_id, user_id)
             if member_is_present(main_member):
@@ -201,8 +238,17 @@ async def render_user_post(user_id):
         except Exception as exc:
             log.warning("Main Channel membership check failed for user %s: %s", user_id, exc)
 
-    if not pending_channels and main_channel_id:
+    main_invite = None
+    if all_force_done and main_channel_id:
         invite = await db.get_user_main_invite(user_id, main_channel_id)
+        invite_mode = await db.get_user_main_invite_mode(user_id, main_channel_id)
+        # Keep the existing Main Channel join-request invite flow.
+        if invite and invite_mode == "direct":
+            with suppress(Exception):
+                await bot.revoke_chat_invite_link(chat_id=main_channel_id, invite_link=invite)
+            await db.delete_user_main_invite(user_id)
+            invite = None
+
         if not invite:
             try:
                 created = await bot.create_chat_invite_link(
@@ -211,16 +257,20 @@ async def render_user_post(user_id):
                     name=f"GarD-{user_id}"
                 )
                 invite = created.invite_link
-                await db.save_user_main_invite(user_id, main_channel_id, invite)
+                await db.save_user_main_invite(user_id, main_channel_id, invite, mode="request")
             except Exception:
                 log.exception("Could not create Main Channel Join Request link for user %s", user_id)
-                markup = None
-            else:
-                markup = main_join_keyboard(invite)
-        else:
-            markup = main_join_keyboard(invite)
+        main_invite = invite
+
+    if all_force_done:
+        markup = main_join_keyboard(main_invite) if main_invite else None
     else:
-        markup = user_join_keyboard(pending_channels) if pending_channels else None
+        completed_ids = {
+            channel["channel_id"]
+            for channel in channels
+            if channel["channel_id"] not in {c["channel_id"] for c in pending_channels}
+        }
+        markup = user_join_keyboard(channels, completed_ids)
 
     await safe_edit(target[0], target[1], text, markup)
 
@@ -246,6 +296,11 @@ async def start_handler(message: Message, state: FSMContext):
     post = await message.answer("Loading...")
     await db.save_user_message(user.id, post.chat.id, post.message_id)
     await render_user_post(user.id)
+
+
+@dp.callback_query(F.data == "force_done")
+async def force_done_callback(callback: CallbackQuery):
+    await callback.answer("Already completed.")
 
 
 @dp.chat_join_request()
@@ -829,16 +884,27 @@ async def chat_member_handler(update):
         if member_is_present(new_member):
             target = await db.get_user_message(user_id)
             thank_you = await db.get_ending_text()
+            saved_invite = await db.get_user_main_invite(user_id, main_channel_id)
             if target:
-                await safe_edit(target[0], target[1], thank_you, None)
+                await safe_edit(
+                    target[0],
+                    target[1],
+                    thank_you,
+                    main_join_keyboard(saved_invite) if saved_invite else None
+                )
+                if saved_invite:
+                    asyncio.create_task(
+                        remove_main_button_after_five_minutes(
+                            user_id, target[0], target[1], main_channel_id, saved_invite
+                        )
+                    )
             else:
                 with suppress(Exception):
-                    await bot.send_message(user_id, thank_you)
-            saved_invite = await db.get_user_main_invite(user_id, main_channel_id)
-            if saved_invite:
-                with suppress(Exception):
-                    await bot.revoke_chat_invite_link(chat_id=main_channel_id, invite_link=saved_invite)
-            await db.delete_user_main_invite(user_id)
+                    await bot.send_message(
+                        user_id,
+                        thank_you,
+                        reply_markup=main_join_keyboard(saved_invite) if saved_invite else None
+                    )
             await db.delete_main_request(user_id)
         else:
             # A user left the Main Channel: refresh their latest Strict Entry
