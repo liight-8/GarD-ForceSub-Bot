@@ -247,17 +247,25 @@ async def get_user_main_invite(user_id, channel_id):
         )
 
 
-async def save_user_main_invite(user_id, channel_id, invite_link):
+async def get_user_main_invite_mode(user_id, channel_id):
+    async with _pool.acquire() as c:
+        return await c.fetchval(
+            "SELECT invite_mode FROM gard_main_invites WHERE user_id=$1 AND channel_id=$2",
+            user_id, channel_id
+        )
+
+
+async def save_user_main_invite(user_id, channel_id, invite_link, mode="request"):
     async with _pool.acquire() as c:
         await c.execute("""
             INSERT INTO gard_main_invites(user_id, channel_id, invite_link, invite_mode)
-            VALUES($1, $2, $3, 'request')
+            VALUES($1, $2, $3, $4)
             ON CONFLICT(user_id) DO UPDATE SET
                 channel_id=EXCLUDED.channel_id,
                 invite_link=EXCLUDED.invite_link,
-                invite_mode='request',
+                invite_mode=EXCLUDED.invite_mode,
                 created_at=NOW()
-        """, user_id, channel_id, invite_link)
+        """, user_id, channel_id, invite_link, mode)
 
 
 async def delete_user_main_invite(user_id):
