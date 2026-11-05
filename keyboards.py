@@ -13,7 +13,9 @@ def visual_label(text):
 
 
 def b(text, data=None, url=None):
-    return InlineKeyboardButton(text=text, callback_data=data, url=url)
+    # Keep every keyboard's existing row/column layout; only use slightly
+    # heavier Unicode labels for a more prominent visual size.
+    return InlineKeyboardButton(text=visual_label(text), callback_data=data, url=url)
 
 
 def owner_main_keyboard():
