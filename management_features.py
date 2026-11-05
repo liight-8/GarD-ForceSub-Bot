@@ -81,7 +81,6 @@ def feature_router(bot: Bot, owner_id: int) -> Router:
             f"Username: {username}\n"
             f"First Name: {u['first_name'] or 'Not set'}\n"
             f"Registration Date: {fmt_date(u['joined_at'])}\n"
-            f"Last Seen: {fmt_date(u['last_seen'])}\n"
             f"Account Status: {status}"
         )
         await target.edit_text(text, reply_markup=profile_keyboard())
@@ -161,7 +160,6 @@ def feature_router(bot: Bot, owner_id: int) -> Router:
             f"Username: {username}\n"
             f"First Name: {user['first_name'] or 'Not set'}\n"
             f"Registration Date: {fmt_date(user['joined_at'])}\n"
-            f"Last Seen: {fmt_date(user['last_seen'])}\n"
             f"Account Status: {status}",
             reply_markup=profile_keyboard()
         )
