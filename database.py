@@ -82,6 +82,23 @@ async def init_db():
                 requested_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
             )
         """)
+
+        await c.execute("""
+            CREATE TABLE IF NOT EXISTS gard_request_approval_channels (
+                channel_id BIGINT PRIMARY KEY,
+                channel_name TEXT NOT NULL,
+                invite_link TEXT NOT NULL,
+                added_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+        """)
+        await c.execute("""
+            CREATE TABLE IF NOT EXISTS gard_request_approval_joins (
+                channel_id BIGINT NOT NULL,
+                user_id BIGINT NOT NULL,
+                joined_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                PRIMARY KEY(channel_id, user_id)
+            )
+        """)
         await c.execute("ALTER TABLE gard_main_invites ADD COLUMN IF NOT EXISTS invite_mode TEXT NOT NULL DEFAULT 'legacy'")
         await c.execute("""
             CREATE TABLE IF NOT EXISTS gard_scheduled_posts (
@@ -568,3 +585,52 @@ async def get_broadcast_history_item(broadcast_id):
             FROM gard_broadcasts WHERE id=$1
         """, broadcast_id)
         return dict(row) if row else None
+
+
+# Isolated storage for the Request Approval feature.
+async def add_request_approval_channel(channel_id, channel_name, invite_link):
+    async with _pool.acquire() as c:
+        exists = await c.fetchval("SELECT 1 FROM gard_request_approval_channels WHERE channel_id=$1", channel_id)
+        if exists:
+            return False
+        await c.execute("""
+            INSERT INTO gard_request_approval_channels(channel_id, channel_name, invite_link)
+            VALUES($1, $2, $3)
+        """, channel_id, channel_name, invite_link)
+        return True
+
+
+async def get_request_approval_channels():
+    async with _pool.acquire() as c:
+        rows = await c.fetch("SELECT channel_id, channel_name, invite_link, added_at FROM gard_request_approval_channels ORDER BY added_at, channel_id")
+        return [dict(row) for row in rows]
+
+
+async def get_request_approval_channel(channel_id):
+    async with _pool.acquire() as c:
+        row = await c.fetchrow("SELECT channel_id, channel_name, invite_link FROM gard_request_approval_channels WHERE channel_id=$1", channel_id)
+        return dict(row) if row else None
+
+
+async def remove_request_approval_channel(channel_id):
+    async with _pool.acquire() as c:
+        async with c.transaction():
+            row = await c.fetchrow("SELECT channel_id, invite_link FROM gard_request_approval_channels WHERE channel_id=$1 FOR UPDATE", channel_id)
+            if not row:
+                return None
+            await c.execute("DELETE FROM gard_request_approval_joins WHERE channel_id=$1", channel_id)
+            await c.execute("DELETE FROM gard_request_approval_channels WHERE channel_id=$1", channel_id)
+            return dict(row)
+
+
+async def record_request_approval_join(channel_id, user_id):
+    async with _pool.acquire() as c:
+        await c.execute("""
+            INSERT INTO gard_request_approval_joins(channel_id, user_id)
+            VALUES($1, $2) ON CONFLICT(channel_id, user_id) DO NOTHING
+        """, channel_id, user_id)
+
+
+async def get_request_approval_joined_count(channel_id):
+    async with _pool.acquire() as c:
+        return await c.fetchval("SELECT COUNT(*) FROM gard_request_approval_joins WHERE channel_id=$1", channel_id) or 0
