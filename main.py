@@ -186,18 +186,16 @@ async def render_user_post(user_id):
     all_force_done = not pending_channels
 
     if all_force_done:
-        text_parts = []
-        if status_lines:
-            text_parts.append("\n".join(status_lines))
-        text_parts.append("✅Access Unlocked!\nYou can now join our channel below.")
+        # Advance this same saved message to the unlocked stage.
+        # Do not repeat Force-channel status rows or DONE buttons on this stage.
+        text = "✅Access Unlocked!\nYou can now join our channel below."
     else:
         text_parts = []
         if instructions:
             text_parts.append(instructions)
         if status_lines:
             text_parts.append("\n".join(status_lines))
-
-    text = "\n\n".join(text_parts) if text_parts else " "
+        text = "\n\n".join(text_parts) if text_parts else " "
 
     # If the user is already in the Main Channel, show the configured ending text.
     if all_force_done and main_channel_id:
@@ -233,8 +231,15 @@ async def render_user_post(user_id):
                 log.exception("Could not create direct Main Channel invite for user %s", user_id)
         main_invite = invite
 
-    completed_ids = {channel["channel_id"] for channel in channels if channel["channel_id"] not in {c["channel_id"] for c in pending_channels}}
-    markup = user_join_keyboard(channels, completed_ids, main_invite)
+    if all_force_done:
+        markup = main_join_keyboard(main_invite) if main_invite else None
+    else:
+        completed_ids = {
+            channel["channel_id"]
+            for channel in channels
+            if channel["channel_id"] not in {c["channel_id"] for c in pending_channels}
+        }
+        markup = user_join_keyboard(channels, completed_ids)
 
     await safe_edit(target[0], target[1], text, markup)
 
