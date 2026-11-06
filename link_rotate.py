@@ -694,8 +694,13 @@ def link_rotate_router(bot: Bot, owner_id: int) -> Router:
         if not channel:
             return await call.answer("Upload destination not found.", show_alert=True)
         posts = await get_link_rotate_posts(channel_id)
+        removal_note = (
+            "Removing this destination only removes it from Upload Post. The Channel section and its rotation settings will remain active."
+            if channel.get("source") == "channel"
+            else "Removing this destination stops its rotation and revokes its managed invite link. Existing Telegram posts are not deleted."
+        )
         await call.message.edit_text(
-            f"UPLOAD DESTINATION\n\nName: {channel['channel_name']}\nType: {channel['channel_type'].title()}\nPublished posts: {len(posts)}\nRotation: Every {ROTATION_MINUTES} minutes\n\nRemoving this destination stops future uploads and revokes its managed invite link. Existing Telegram posts are not deleted.",
+            f"UPLOAD DESTINATION\n\nName: {channel['channel_name']}\nType: {channel['channel_type'].title()}\nPublished posts: {len(posts)}\nRotation: Every {ROTATION_MINUTES} minutes\n\n{removal_note}",
             reply_markup=kb([[btn("Remove Destination", f"lr:upload_remove_confirm:{channel_id}")], [btn("Back", "lr:upload_channels")]]),
         )
         await call.answer()
@@ -711,8 +716,13 @@ def link_rotate_router(bot: Bot, owner_id: int) -> Router:
         channel = next((ch for ch in await get_upload_destination_channels() if ch["channel_id"] == channel_id), None)
         if not channel:
             return await call.answer("Upload destination not found.", show_alert=True)
+        removal_note = (
+            "The Channel section will remain unchanged and automatic rotation will continue there."
+            if channel.get("source") == "channel"
+            else "Its dedicated rotation record and invite links will be removed. Existing Telegram posts will remain, but their managed invite button will stop working."
+        )
         await call.message.edit_text(
-            f"CONFIRM DESTINATION REMOVAL\n\n{channel['channel_name']}\n\nThis removes the channel from Upload Post only. Its posts remain in Telegram, but its managed invite links will be revoked. Continue?",
+            f"CONFIRM DESTINATION REMOVAL\n\n{channel['channel_name']}\n\nThis removes the destination from Upload Post only. {removal_note}\n\nContinue?",
             reply_markup=kb([[btn("Confirm Remove", f"lr:upload_remove_yes:{channel_id}"), btn("Cancel", f"lr:upload_channel:{channel_id}")]]),
         )
         await call.answer()
