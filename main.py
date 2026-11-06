@@ -406,7 +406,10 @@ async def owner_menu(callback: CallbackQuery, state: FSMContext):
         markup = user_decline_keyboard()
 
     elif key == "owner_ending_text":
-        text = "OUTRO"
+        text = (
+            "OUTRO\n\n"
+            "This message appears after a user successfully joins the Target Channel. Use it for a welcome note, next steps, or important information."
+        )
         markup = ending_text_keyboard()
 
     elif key == "owner_join_request":
@@ -429,8 +432,11 @@ async def owner_menu(callback: CallbackQuery, state: FSMContext):
     elif key == "owner_link_rotate":
         text = (
             "LINK ROTATE\n\n"
-            "Manage channels and publish posts with rotating invite-link buttons.\n"
-            "Each channel gets a new invite link every 5 minutes."
+            "Automatically refresh invite buttons on published channel posts.\n"
+            "CHANNEL: Manage the original rotation channel list. This section is unchanged.\n"
+            "UPLOAD POST: Manage a separate destination list, prepare a post, preview it, and confirm before publishing.\n"
+            "Rotation interval: Every 5 minutes.\n\n"
+            "SETUP: Add GarD as an administrator with Post Messages and Invite Users permissions."
         )
         markup = link_rotate_home_keyboard()
 
