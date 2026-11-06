@@ -219,8 +219,13 @@ def feature_router(bot: Bot, owner_id: int) -> Router:
         await state.set_state(FeatureFlow.schedule_content)
         await call.message.edit_text(
             "SCHEDULED BROADCAST — CONTENT\n\n"
-            "Send one message to use as the scheduled broadcast. Supported: text, photo, video, document or audio. GIF is not supported.\n\n"
-            "Next, add optional URL buttons and choose a future delivery date and time in IST.",
+            "Send one message to use as the scheduled broadcast.\n\n"
+            "SUPPORTED CONTENT\n"
+            "• Text\n"
+            "• Photo or video\n"
+            "• Document or audio\n\n"
+            "GIF files are not supported.\n\n"
+            "Next, you can add optional URL buttons and choose a future delivery date and time in IST.",
             reply_markup=back_keyboard("owner_broadcast")
         )
         await call.answer()
@@ -235,8 +240,12 @@ def feature_router(bot: Bot, owner_id: int) -> Router:
         await state.set_state(FeatureFlow.schedule_links)
         await message.answer(
             "OPTIONAL URL BUTTONS\n\n"
-            "Add one button per line using: Button Name | https://example.com\n\n"
-            "Use HTTPS links only. Maximum 8 buttons. Send SKIP if no buttons are needed.",
+            "Add one button per line in this format:\n"
+            "Button Name | https://example.com\n\n"
+            "RULES\n"
+            "• Use HTTPS links only.\n"
+            "• Maximum 8 buttons.\n"
+            "• Send SKIP if you do not need buttons.",
             reply_markup=back_keyboard("owner_broadcast")
         )
 
@@ -260,10 +269,11 @@ def feature_router(bot: Bot, owner_id: int) -> Router:
         await state.set_state(FeatureFlow.schedule_time)
         await message.answer(
             "SCHEDULE DATE & TIME\n\n"
-            "Enter the future delivery time in India Standard Time (IST).\n"
+            "Enter a future delivery time in India Standard Time (IST).\n\n"
             "Format: YYYY-MM-DD HH:MM\n"
             "Example: 2026-11-10 18:30\n\n"
-            "Use a 24-hour clock. The scheduled post will be sent to registered users at this time.",
+            "• Use a 24-hour clock.\n"
+            "• The post will be sent to registered users at the selected time.",
             reply_markup=back_keyboard("owner_broadcast")
         )
 

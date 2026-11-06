@@ -403,7 +403,13 @@ def link_rotate_router(bot: Bot, owner_id: int) -> Router:
                 "CHANNELS\n\nNo channels added yet.\n\n"
                 "Select Add Channel to connect your first public or private channel."
             )
-        text += "\n\nSETUP GUIDE\n1. Select Add Channel.\n2. Send @channelname for a public channel or its numeric ID for a private channel.\n3. Give the bot Post Messages and Invite Users permissions.\n4. Open a channel to view its status or remove it."
+        text += (
+            "\n\nSETUP GUIDE\n\n"
+            "1. Select Add Channel.\n"
+            "2. Send @channelname for a public channel or the numeric ID for a private channel.\n"
+            "3. Make GarD an administrator with Post Messages and Invite Users permissions.\n"
+            "4. Open a channel to review its status or remove it."
+        )
         await target.edit_text(text, reply_markup=kb(rows))
 
     async def show_channel(target, channel_id):
@@ -453,9 +459,11 @@ def link_rotate_router(bot: Bot, owner_id: int) -> Router:
         rows.append([btn("Back", "lr:home")])
         await target.edit_text(
             "UPLOAD POST — DESTINATIONS\n\n"
-            "Choose where this post should be published.\n"
-            "Tap a channel to select or deselect it. You can choose more than one destination.\n\n"
-            "Press Continue when ready. The post will not be published until you review the preview and confirm.",
+            "Choose the channels where this post should be published.\n\n"
+            "• Tap a channel to select or deselect it.\n"
+            "• You can select more than one destination.\n"
+            "• Select Continue when your selection is ready.\n\n"
+            "The post will not be published until you review the preview and confirm.",
             reply_markup=kb(rows),
         )
 
@@ -882,12 +890,12 @@ def link_rotate_router(bot: Bot, owner_id: int) -> Router:
             return await message.answer("Preview could not be created. Nothing was published. Please start again.")
 
         await state.update_data(lr_preview_message_id=preview.message_id)
-        channel_names = "\\n".join(f"• {ch['channel_name']}" for ch in channels)
+        channel_names = "\n".join(f"• {ch['channel_name']}" for ch in channels)
         await message.answer(
-            "REVIEW BEFORE PUBLISHING\\n\\n"
-            f"Destinations ({len(channels)}):\\n{channel_names}\\n\\n"
-            f"Button label: {button_text}\\n"
-            "Rotation: Every 5 minutes\\n\\n"
+            "REVIEW BEFORE PUBLISHING\n\n"
+            f"Destinations ({len(channels)}):\n{channel_names}\n\n"
+            f"Button label: {button_text}\n"
+            "Rotation: Every 5 minutes\n\n"
             "Check the preview above. Press Confirm Publish to send the post to every listed destination. "
             "Press Cancel to discard it. Nothing is published before confirmation."
         )
@@ -961,12 +969,12 @@ def link_rotate_router(bot: Bot, owner_id: int) -> Router:
 
         await state.clear()
         result = (
-            "PUBLISHING COMPLETE\\n\\n"
+            "PUBLISHING COMPLETE\n\n"
             f"Successfully published: {sent_count}/{len(selected_ids)}"
         )
         if failed_channels:
-            result += f"\\nFailed destinations: {len(failed_channels)}"
-        result += "\\n\\nPublished posts are now connected to automatic 5-minute invite-link rotation."
+            result += f"\nFailed destinations: {len(failed_channels)}"
+        result += "\n\nPublished posts are now connected to automatic 5-minute invite-link rotation."
         await call.message.answer(
             result,
             reply_markup=kb([

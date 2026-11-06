@@ -57,7 +57,12 @@ def hourly_post_router(bot: Bot, owner_id: int) -> Router:
 
     async def show_home(target):
         await target.edit_text(
-            "HOURLY POST\n\nAutomate channel publishing with two independent services.\n\nINTERVAL: Repeat each post at a fixed interval, such as 15m or 2h.\nSCHEDULE: Publish a post once at a date and time you choose.\n\nEach service has its own channels and posts. Use its ON/OFF control to pause or resume that service without deleting saved posts.",
+            "HOURLY POST\n\n"
+            "Automate channel publishing with two independent services.\n\n"
+            "• INTERVAL — Repeat a post at a fixed interval, such as 15m or 2h.\n"
+            "• SCHEDULE — Publish a post once at a date and time you choose.\n\n"
+            "Each service has its own channel list and saved posts.\n"
+            "Use that service's ON/OFF control to pause or resume publishing. Saved posts are never deleted when a service is turned OFF.",
             reply_markup=kb([
                 [btn("Interval", "hp:feature:interval"), btn("Schedule", "hp:feature:schedule")],
                 [btn("Back", "owner_back")]
@@ -69,9 +74,9 @@ def hourly_post_router(bot: Bot, owner_id: int) -> Router:
         status = "ON" if state["enabled"] else "OFF"
         await target.edit_text(
             f"{FEATURES[feature]}\n\n"
-            "CHANNEL: Add, view or remove destinations for this service only. The other service has a separate channel list.\n"
-            "UPLOAD POST: Create a post, add its content, set its timing and optional URL buttons.\n"
-            "SERVICE ON/OFF: Pause or resume all automatic publishing for this service. Saved posts are kept when the service is OFF.\n\n"
+            "• CHANNEL — Add, view or remove destinations for this service. The other service has its own list.\n\n"
+            "• UPLOAD POST — Add content, choose the timing, and configure optional URL buttons.\n\n"
+            "• SERVICE ON/OFF — Pause or resume automatic publishing for this service. Saved posts are kept when it is OFF.\n\n"
             f"Current service status: {status}",
             reply_markup=kb([
                 [btn("Channel", f"hp:channels:{feature}")],
@@ -91,8 +96,11 @@ def hourly_post_router(bot: Bot, owner_id: int) -> Router:
         rows.append([btn("Back", f"hp:feature:{feature}")])
         await target.edit_text(
             f"{FEATURES[feature]} — CHANNELS\n\n"
-            "This destination list belongs only to this service. Adding or removing a channel here does not change the other service.\n\n"
-            "SETUP: Add the bot as a channel administrator, then send its public @username or private numeric Channel ID.",
+            "This list belongs only to this service. Changes here do not affect the other service.\n\n"
+            "SETUP GUIDE\n\n"
+            "1. Add GarD as an administrator in the channel.\n"
+            "2. Send the public @username or private numeric Channel ID.\n"
+            "3. Select Add Channel to save this destination.",
             reply_markup=kb(rows)
         )
 
@@ -345,13 +353,19 @@ def hourly_post_router(bot: Bot, owner_id: int) -> Router:
             feature_name = data["hourly_feature"]
             next_state = HourlyFlow.interval_value if feature_name == "interval" else HourlyFlow.schedule_value
             prompt = (
-                "INTERVAL SETUP\nSet how often this post should repeat.\n"
-                "Use 1m–60m or 1h–24h. Examples: 5m, 30m, 1h, 6h.\n"
-                "Enter one value only. The post remains saved until you stop or remove it."
+                "INTERVAL SETUP\n\n"
+                "Choose how often this post should repeat.\n\n"
+                "Accepted formats:\n"
+                "• 1m to 60m — minutes\n"
+                "• 1h to 24h — hours\n\n"
+                "Examples: 5m, 30m, 1h, 6h.\n"
+                "Enter one value only. The post stays saved until you stop or remove it."
                 if feature_name == "interval" else
-                "SCHEDULE SETUP\nSet the one-time publication date and time in India Standard Time (IST).\n"
-                "Format: YYYY-MM-DD HH:MM\nExample: 2026-11-10 18:30.\n"
-                "The time must be in the future."
+                "SCHEDULE SETUP\n\n"
+                "Choose the one-time publication date and time in India Standard Time (IST).\n\n"
+                "Format: YYYY-MM-DD HH:MM\n"
+                "Example: 2026-11-10 18:30\n\n"
+                "Use a 24-hour clock. The selected time must be in the future."
             )
             await state.set_state(next_state)
             try:
