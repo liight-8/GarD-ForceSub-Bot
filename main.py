@@ -23,6 +23,12 @@ import database as db
 from management_features import feature_router, scheduled_broadcast_worker
 from request_approval import request_approval_router, process_request_approval_join
 from hourly_post import hourly_post_router, hourly_post_worker
+from link_rotate import (
+    link_rotate_router,
+    link_rotate_worker,
+    link_rotate_home_keyboard,
+    init_link_rotate_tables,
+)
 
 from keyboards import (
     owner_main_keyboard,
@@ -398,7 +404,15 @@ async def owner_menu(callback: CallbackQuery, state: FSMContext):
             [InlineKeyboardButton(text="Back", callback_data="owner_back")]
         ])
 
-    elif key in ("owner_link_rotate", "owner_hourly_post"):
+    elif key == "owner_link_rotate":
+        text = (
+            "LINK ROTATE\n\n"
+            "Manage channels and publish posts with rotating invite-link buttons.\n"
+            "Each channel gets a new invite link every 5 minutes."
+        )
+        markup = link_rotate_home_keyboard()
+
+    elif key == "owner_hourly_post":
         text = "This feature is coming soon."
         markup = back_keyboard("owner_back")
 
@@ -1301,10 +1315,12 @@ async def run_http():
 dp.include_router(feature_router(bot, OWNER_ID))
 dp.include_router(request_approval_router(bot, OWNER_ID))
 dp.include_router(hourly_post_router(bot, OWNER_ID))
+dp.include_router(link_rotate_router(bot, OWNER_ID))
 
 
 async def main():
     await db.init_db()
+    await init_link_rotate_tables()
     # Revoke old member_limit=1 links from earlier versions before enabling
     # the new Main Channel Join Request workflow.
     await revoke_saved_main_invites(strict=True, legacy_only=True)
@@ -1312,6 +1328,7 @@ async def main():
     runner = await run_http()
     scheduled_task = asyncio.create_task(scheduled_broadcast_worker(bot))
     hourly_task = asyncio.create_task(hourly_post_worker(bot))
+    link_rotate_task = asyncio.create_task(link_rotate_worker(bot))
 
     try:
         log.info("GarD bot starting")
@@ -1324,10 +1341,13 @@ async def main():
     finally:
         scheduled_task.cancel()
         hourly_task.cancel()
+        link_rotate_task.cancel()
         with suppress(asyncio.CancelledError):
             await scheduled_task
         with suppress(asyncio.CancelledError):
             await hourly_task
+        with suppress(asyncio.CancelledError):
+            await link_rotate_task
         await runner.cleanup()
         await db.close_db()
         await bot.session.close()
