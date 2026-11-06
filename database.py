@@ -677,6 +677,15 @@ async def add_hourly_channel(channel_id, channel_name):
             return result.endswith("1")
 
 
+def _decode_hourly_row(row):
+    import json
+    data = dict(row)
+    for key in ("schedule_times", "message_ids"):
+        if isinstance(data.get(key), str):
+            data[key] = json.loads(data[key])
+    return data
+
+
 async def get_hourly_channels():
     async with _pool.acquire() as c:
         rows = await c.fetch("""
@@ -765,7 +774,7 @@ async def get_due_hourly_channels():
             ORDER BY s.next_run
             FOR UPDATE OF s SKIP LOCKED
         """)
-        return [dict(r) for r in rows]
+        return [_decode_hourly_row(r) for r in rows]
 
 
 async def advance_hourly_channel(channel_id, next_run, queue_index=None, disable=False):
