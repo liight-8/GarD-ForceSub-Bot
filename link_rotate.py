@@ -68,6 +68,12 @@ async def init_link_rotate_tables():
             ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'channel'
         """)
         await conn.execute("""
+            CREATE TABLE IF NOT EXISTS gard_link_rotate_upload_destinations (
+                channel_id BIGINT PRIMARY KEY,
+                added_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+        """)
+        await conn.execute("""
             CREATE TABLE IF NOT EXISTS gard_link_rotate_posts (
                 post_id BIGSERIAL PRIMARY KEY,
                 channel_id BIGINT NOT NULL
@@ -105,14 +111,33 @@ async def get_link_rotate_channels():
 async def get_upload_destination_channels():
     async with db._pool.acquire() as conn:
         rows = await conn.fetch("""
-            SELECT channel_id, channel_name, channel_type, current_invite_link,
-                   pending_invite_link, added_at, last_rotated_at, next_rotation_at
-            FROM gard_link_rotate_channels
-            WHERE source='upload'
-            ORDER BY added_at, channel_id
+            SELECT c.channel_id, c.channel_name, c.channel_type, c.current_invite_link,
+                   c.pending_invite_link, c.added_at, c.last_rotated_at, c.next_rotation_at,
+                   c.source
+            FROM gard_link_rotate_upload_destinations u
+            JOIN gard_link_rotate_channels c ON c.channel_id=u.channel_id
+            ORDER BY u.added_at, c.channel_id
         """)
         return [dict(row) for row in rows]
 
+
+async def add_upload_destination(channel_id):
+    async with db._pool.acquire() as conn:
+        result = await conn.execute("""
+            INSERT INTO gard_link_rotate_upload_destinations(channel_id)
+            VALUES($1) ON CONFLICT(channel_id) DO NOTHING
+        """, channel_id)
+        return result.endswith("1")
+
+
+async def remove_upload_destination(channel_id):
+    async with db._pool.acquire() as conn:
+        result = await conn.fetchrow("""
+            DELETE FROM gard_link_rotate_upload_destinations
+            WHERE channel_id=$1
+            RETURNING channel_id
+        """, channel_id)
+        return dict(result) if result else None
 
 async def get_link_rotate_channel(channel_id):
     async with db._pool.acquire() as conn:
