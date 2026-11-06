@@ -166,7 +166,8 @@ def hourly_post_router(bot: Bot, owner_id: int) -> Router:
         await call.answer()
 
     @router.callback_query(F.data.startswith("hp:time:"))
-    async def time_menu(call: CallbackQuery):
+    async def time_menu(call: CallbackQuery, state: FSMContext):
+        await state.clear()
         if not is_owner(call.from_user.id):
             return await call.answer("Access denied", show_alert=True)
         await time_menu_refresh(call.message, int(call.data.rsplit(":", 1)[1]))
@@ -270,7 +271,8 @@ def hourly_post_router(bot: Bot, owner_id: int) -> Router:
         await time_menu_refresh(call.message, channel_id)
 
     @router.callback_query(F.data.startswith("hp:post:"))
-    async def post_menu(call: CallbackQuery):
+    async def post_menu(call: CallbackQuery, state: FSMContext):
+        await state.clear()
         if not is_owner(call.from_user.id):
             return await call.answer("Access denied", show_alert=True)
         await post_menu_refresh(call.message, int(call.data.rsplit(":", 1)[1]))
