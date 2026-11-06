@@ -663,6 +663,7 @@ async def init_hourly_post_tables():
             )
         """)
         await c.execute("ALTER TABLE gard_hourly_settings ADD COLUMN IF NOT EXISTS link_buttons JSONB NOT NULL DEFAULT '[]'::jsonb")
+    await init_hourly_post_v2_tables()
 
 
 async def add_hourly_channel(channel_id, channel_name):
@@ -791,3 +792,200 @@ async def advance_hourly_channel(channel_id, next_run, queue_index=None, disable
 
 
 # HOURLY POST — isolated per-channel storage
+
+# HOURLY POST V2 — independent Interval and Schedule services.
+async def init_hourly_post_v2_tables():
+    async with _pool.acquire() as c:
+        await c.execute("""
+            CREATE TABLE IF NOT EXISTS gard_hourly_features (
+                feature TEXT PRIMARY KEY CHECK (feature IN ('interval', 'schedule')),
+                enabled BOOLEAN NOT NULL DEFAULT FALSE,
+                paused_at TIMESTAMPTZ
+            )
+        """)
+        await c.execute("""
+            CREATE TABLE IF NOT EXISTS gard_hourly_feature_channels (
+                feature TEXT NOT NULL REFERENCES gard_hourly_features(feature) ON DELETE CASCADE,
+                channel_id BIGINT NOT NULL,
+                channel_name TEXT NOT NULL,
+                added_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                PRIMARY KEY (feature, channel_id)
+            )
+        """)
+        await c.execute("""
+            CREATE TABLE IF NOT EXISTS gard_hourly_posts (
+                post_id BIGSERIAL PRIMARY KEY,
+                feature TEXT NOT NULL CHECK (feature IN ('interval', 'schedule')),
+                channel_id BIGINT NOT NULL,
+                source_chat BIGINT NOT NULL,
+                message_ids JSONB NOT NULL,
+                link_buttons JSONB NOT NULL DEFAULT '[]'::jsonb,
+                interval_minutes INTEGER,
+                scheduled_at TIMESTAMPTZ,
+                next_run TIMESTAMPTZ,
+                status TEXT NOT NULL DEFAULT 'active'
+                    CHECK (status IN ('active', 'stopped', 'sent')),
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+        """)
+        await c.execute("""
+            CREATE INDEX IF NOT EXISTS gard_hourly_posts_due_idx
+            ON gard_hourly_posts(feature, status, next_run)
+        """)
+        await c.execute("""
+            INSERT INTO gard_hourly_features(feature) VALUES ('interval'), ('schedule')
+            ON CONFLICT(feature) DO NOTHING
+        """)
+
+
+async def get_hourly_feature_state(feature):
+    async with _pool.acquire() as c:
+        row = await c.fetchrow(
+            "SELECT feature, enabled, paused_at FROM gard_hourly_features WHERE feature=$1",
+            feature
+        )
+        return dict(row) if row else {"feature": feature, "enabled": False, "paused_at": None}
+
+
+async def toggle_hourly_feature(feature, enabled):
+    async with _pool.acquire() as c:
+        async with c.transaction():
+            if enabled:
+                await c.execute("""
+                    UPDATE gard_hourly_posts p
+                    SET next_run = p.next_run + (NOW() - f.paused_at)
+                    FROM gard_hourly_features f
+                    WHERE p.feature=$1 AND p.status='active'
+                      AND p.next_run IS NOT NULL AND f.feature=$1
+                      AND f.paused_at IS NOT NULL
+                """, feature)
+                await c.execute("""
+                    UPDATE gard_hourly_features
+                    SET enabled=TRUE, paused_at=NULL WHERE feature=$1
+                """, feature)
+            else:
+                await c.execute("""
+                    UPDATE gard_hourly_features
+                    SET enabled=FALSE, paused_at=COALESCE(paused_at, NOW())
+                    WHERE feature=$1
+                """, feature)
+
+
+async def get_hourly_feature_channels(feature):
+    async with _pool.acquire() as c:
+        rows = await c.fetch("""
+            SELECT feature, channel_id, channel_name, added_at
+            FROM gard_hourly_feature_channels
+            WHERE feature=$1 ORDER BY added_at, channel_id
+        """, feature)
+        return [dict(row) for row in rows]
+
+
+async def add_hourly_feature_channel(feature, channel_id, channel_name):
+    async with _pool.acquire() as c:
+        await c.execute(
+            "INSERT INTO gard_hourly_features(feature) VALUES($1) ON CONFLICT DO NOTHING",
+            feature
+        )
+        result = await c.execute("""
+            INSERT INTO gard_hourly_feature_channels(feature, channel_id, channel_name)
+            VALUES($1, $2, $3) ON CONFLICT(feature, channel_id) DO NOTHING
+        """, feature, channel_id, channel_name)
+        return result.endswith("1")
+
+
+async def remove_hourly_feature_channel(feature, channel_id):
+    async with _pool.acquire() as c:
+        async with c.transaction():
+            await c.execute(
+                "DELETE FROM gard_hourly_posts WHERE feature=$1 AND channel_id=$2",
+                feature, channel_id
+            )
+            result = await c.execute("""
+                DELETE FROM gard_hourly_feature_channels
+                WHERE feature=$1 AND channel_id=$2
+            """, feature, channel_id)
+            return result.endswith("1")
+
+
+async def create_hourly_post(feature, channel_id, source_chat, message_ids,
+                             link_buttons, interval_minutes=None, scheduled_at=None):
+    import json
+    first_run = (
+        scheduled_at if feature == "schedule"
+        else datetime.now(ZoneInfo("Asia/Kolkata")) + timedelta(minutes=interval_minutes)
+    )
+    async with _pool.acquire() as c:
+        row = await c.fetchrow("""
+            INSERT INTO gard_hourly_posts(
+                feature, channel_id, source_chat, message_ids, link_buttons,
+                interval_minutes, scheduled_at, next_run, status
+            )
+            VALUES($1, $2, $3, $4::jsonb, $5::jsonb, $6, $7, $8, 'active')
+            RETURNING post_id
+        """, feature, channel_id, source_chat, json.dumps(message_ids),
+             json.dumps(link_buttons or []), interval_minutes, scheduled_at, first_run)
+        return int(row["post_id"])
+
+
+async def get_hourly_feature_posts(feature, channel_id):
+    async with _pool.acquire() as c:
+        rows = await c.fetch("""
+            SELECT * FROM gard_hourly_posts
+            WHERE feature=$1 AND channel_id=$2
+            ORDER BY created_at DESC, post_id DESC
+        """, feature, channel_id)
+        return [_decode_hourly_v2_post(row) for row in rows]
+
+
+async def get_due_hourly_posts():
+    async with _pool.acquire() as c:
+        rows = await c.fetch("""
+            SELECT p.*
+            FROM gard_hourly_posts p
+            JOIN gard_hourly_features f ON f.feature=p.feature
+            WHERE f.enabled=TRUE AND p.status='active'
+              AND p.next_run IS NOT NULL AND p.next_run <= NOW()
+            ORDER BY p.next_run, p.post_id
+        """)
+        return [_decode_hourly_v2_post(row) for row in rows]
+
+
+def _decode_hourly_v2_post(row):
+    import json
+    data = dict(row)
+    for key in ("message_ids", "link_buttons"):
+        if isinstance(data.get(key), str):
+            data[key] = json.loads(data[key])
+    return data
+
+
+async def finish_hourly_post(post_id, next_run=None):
+    async with _pool.acquire() as c:
+        if next_run is None:
+            await c.execute("""
+                UPDATE gard_hourly_posts SET status='sent', next_run=NULL
+                WHERE post_id=$1 AND status='active'
+            """, post_id)
+        else:
+            await c.execute("""
+                UPDATE gard_hourly_posts SET next_run=$2
+                WHERE post_id=$1 AND status='active'
+            """, post_id, next_run)
+
+
+async def set_hourly_post_status(post_id, status):
+    async with _pool.acquire() as c:
+        row = await c.fetchrow("""
+            UPDATE gard_hourly_posts
+            SET status=$2,
+                next_run=CASE
+                    WHEN $2='stopped' THEN NULL
+                    WHEN feature='interval' THEN NOW() + (interval_minutes * INTERVAL '1 minute')
+                    WHEN scheduled_at > NOW() THEN scheduled_at
+                    ELSE NOW() + INTERVAL '1 minute'
+                END
+            WHERE post_id=$1 AND status <> 'sent'
+            RETURNING post_id
+        """, post_id, status)
+        return bool(row)
