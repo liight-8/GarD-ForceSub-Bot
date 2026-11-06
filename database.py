@@ -853,7 +853,7 @@ async def toggle_hourly_feature(feature, enabled):
             if enabled:
                 await c.execute("""
                     UPDATE gard_hourly_posts p
-                    SET next_run = p.next_run + (NOW() - f.paused_at)
+                    SET next_run = p.next_run + (NOW() - GREATEST(f.paused_at, p.created_at))
                     FROM gard_hourly_features f
                     WHERE p.feature=$1 AND p.status='active'
                       AND p.next_run IS NOT NULL AND f.feature=$1
