@@ -16,8 +16,12 @@ GarD is a Telegram bot built with Python, aiogram 3 and Supabase PostgreSQL.
 - User statistics
 - PostgreSQL persistent storage
 - Public and private channel invite-link rotation every 5 minutes
-- Multiple Link Rotate channels and independently managed posts
+- Separate Channel and Upload Post destination managers
+- Upload Post preview and explicit Confirm Publish / Cancel step
+- Multiple Link Rotate destinations and independently managed posts
 - Automatic inline invite-button updates after each rotation
+- Independent Interval and Schedule posting services with separate channel lists and ON/OFF controls
+- Scheduled broadcasts with optional URL buttons, preview and confirmation
 - HTTP health endpoint for Render
 
 ## Requirements
@@ -47,11 +51,15 @@ Never upload real credentials to GitHub.
 
 ## Telegram Setup
 
-1. Add the bot as administrator to every Force Subscribe channel.
-2. Enable Invite Users permission.
-3. Configure private Join Request invite links in the Owner Panel.
-4. Configure the main channel invite link.
-5. Start the bot using `/start`.
+1. Add the bot as administrator to each channel managed by GarD.
+2. Grant only the permissions required by that feature (typically Post Messages and/or Invite Users).
+3. Configure Backup Channels and the Target Channel under Strict Entry.
+4. Configure Request Approval channels separately if you want their join requests auto-approved.
+5. For Link Rotate, use Channel to manage rotation channels. Use Upload Post → Add Channel to maintain its separate publishing destinations.
+6. Prepare an Upload Post, inspect the preview, and press Confirm Publish. Cancel leaves destination channels untouched.
+7. For Hourly Post, configure Interval and Schedule independently. Each service has its own channels and posts; its ON/OFF switch pauses or resumes publishing without deleting saved posts.
+8. Use Broadcast for immediate messages or Scheduled Post for a future IST delivery.
+9. Start the bot using `/start`.
 
 ## Database
 
