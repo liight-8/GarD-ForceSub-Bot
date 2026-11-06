@@ -911,6 +911,8 @@ async def remove_hourly_feature_channel(feature, channel_id):
 async def create_hourly_post(feature, channel_id, source_chat, message_ids,
                              link_buttons, interval_minutes=None, scheduled_at=None):
     import json
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
     first_run = (
         scheduled_at if feature == "schedule"
         else datetime.now(ZoneInfo("Asia/Kolkata")) + timedelta(minutes=interval_minutes)
