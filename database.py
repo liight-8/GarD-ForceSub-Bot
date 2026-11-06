@@ -118,6 +118,7 @@ async def init_db():
             )
         """)
 
+    await init_hourly_post_tables()
 
 async def close_db():
     global _pool
@@ -634,3 +635,157 @@ async def record_request_approval_join(channel_id, user_id):
 async def get_request_approval_joined_count(channel_id):
     async with _pool.acquire() as c:
         return await c.fetchval("SELECT COUNT(*) FROM gard_request_approval_joins WHERE channel_id=$1", channel_id) or 0
+
+
+# ISOLATED HOURLY POST STORAGE
+async def init_hourly_post_tables():
+    async with _pool.acquire() as c:
+        await c.execute("""
+            CREATE TABLE IF NOT EXISTS gard_hourly_channels (
+                channel_id BIGINT PRIMARY KEY,
+                channel_name TEXT NOT NULL,
+                added_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+        """)
+        await c.execute("""
+            CREATE TABLE IF NOT EXISTS gard_hourly_settings (
+                channel_id BIGINT PRIMARY KEY REFERENCES gard_hourly_channels(channel_id) ON DELETE CASCADE,
+                interval_minutes INTEGER NOT NULL DEFAULT 60,
+                interval_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+                schedule_times JSONB NOT NULL DEFAULT '[]'::jsonb,
+                schedule_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+                next_run TIMESTAMPTZ,
+                mode TEXT NOT NULL DEFAULT 'auto' CHECK(mode IN ('auto','queue')),
+                source_chat BIGINT,
+                message_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+                queue_index INTEGER NOT NULL DEFAULT 0
+            )
+        """)
+
+
+async def add_hourly_channel(channel_id, channel_name):
+    async with _pool.acquire() as c:
+        async with c.transaction():
+            result = await c.execute("""
+                INSERT INTO gard_hourly_channels(channel_id, channel_name)
+                VALUES($1, $2) ON CONFLICT(channel_id) DO NOTHING
+            """, channel_id, channel_name)
+            await c.execute("""
+                INSERT INTO gard_hourly_settings(channel_id) VALUES($1)
+                ON CONFLICT(channel_id) DO NOTHING
+            """, channel_id)
+            return result.endswith("1")
+
+
+def _decode_hourly_row(row):
+    import json
+    data = dict(row)
+    for key in ("schedule_times", "message_ids"):
+        if isinstance(data.get(key), str):
+            data[key] = json.loads(data[key])
+    return data
+
+
+async def get_hourly_channels():
+    async with _pool.acquire() as c:
+        rows = await c.fetch("""
+            SELECT ch.channel_id, ch.channel_name, s.interval_minutes,
+                   s.interval_enabled, s.schedule_times, s.schedule_enabled,
+                   s.mode, s.message_ids, s.queue_index, s.next_run
+            FROM gard_hourly_channels ch
+            JOIN gard_hourly_settings s USING(channel_id)
+            ORDER BY ch.added_at, ch.channel_id
+        """)
+        return [_decode_hourly_row(r) for r in rows]
+
+
+async def remove_hourly_channel(channel_id):
+    async with _pool.acquire() as c:
+        result = await c.execute("DELETE FROM gard_hourly_channels WHERE channel_id=$1", channel_id)
+        return result.endswith("1")
+
+
+async def get_hourly_channel(channel_id):
+    async with _pool.acquire() as c:
+        row = await c.fetchrow("""
+            SELECT ch.channel_id, ch.channel_name, s.*
+            FROM gard_hourly_channels ch JOIN gard_hourly_settings s USING(channel_id)
+            WHERE ch.channel_id=$1
+        """, channel_id)
+        return _decode_hourly_row(row) if row else None
+
+
+async def set_hourly_interval(channel_id, minutes):
+    async with _pool.acquire() as c:
+        await c.execute("""
+            UPDATE gard_hourly_settings
+            SET interval_minutes=$2, next_run=CASE WHEN interval_enabled THEN NOW()+($2 * INTERVAL '1 minute') ELSE next_run END
+            WHERE channel_id=$1
+        """, channel_id, minutes)
+
+
+async def toggle_hourly_mode(channel_id, mode, enabled, scheduled_start=None):
+    async with _pool.acquire() as c:
+        if mode == "interval":
+            await c.execute("""
+                UPDATE gard_hourly_settings SET interval_enabled=$2,
+                schedule_enabled=CASE WHEN $2 THEN FALSE ELSE schedule_enabled END,
+                next_run=CASE WHEN $2 THEN NOW()+ (interval_minutes * INTERVAL '1 minute') ELSE NULL END
+                WHERE channel_id=$1
+            """, channel_id, enabled)
+        else:
+            await c.execute("""
+                UPDATE gard_hourly_settings SET schedule_enabled=$2,
+                interval_enabled=CASE WHEN $2 THEN FALSE ELSE interval_enabled END,
+                next_run=CASE WHEN $2 THEN $3 ELSE NULL END
+                WHERE channel_id=$1
+            """, channel_id, enabled, scheduled_start)
+
+
+async def set_hourly_schedule(channel_id, times):
+    import json
+    async with _pool.acquire() as c:
+        await c.execute("""
+            UPDATE gard_hourly_settings SET schedule_times=$2::jsonb
+            WHERE channel_id=$1
+        """, channel_id, json.dumps(times))
+
+
+async def set_hourly_content(channel_id, mode, source_chat, message_ids):
+    import json
+    async with _pool.acquire() as c:
+        await c.execute("""
+            UPDATE gard_hourly_settings
+            SET mode=$2, source_chat=$3, message_ids=$4::jsonb, queue_index=0
+            WHERE channel_id=$1
+        """, channel_id, mode, source_chat, json.dumps(message_ids))
+
+
+async def get_due_hourly_channels():
+    async with _pool.acquire() as c:
+        rows = await c.fetch("""
+            SELECT ch.channel_id, ch.channel_name, s.*
+            FROM gard_hourly_channels ch
+            JOIN gard_hourly_settings s USING(channel_id)
+            WHERE (s.interval_enabled OR s.schedule_enabled)
+              AND s.next_run IS NOT NULL AND s.next_run <= NOW()
+              AND jsonb_array_length(s.message_ids) > 0
+            ORDER BY s.next_run
+            FOR UPDATE OF s SKIP LOCKED
+        """)
+        return [_decode_hourly_row(r) for r in rows]
+
+
+async def advance_hourly_channel(channel_id, next_run, queue_index=None, disable=False):
+    async with _pool.acquire() as c:
+        await c.execute("""
+            UPDATE gard_hourly_settings SET
+                next_run=$2,
+                queue_index=COALESCE($3, queue_index),
+                interval_enabled=CASE WHEN $4 THEN FALSE ELSE interval_enabled END,
+                schedule_enabled=CASE WHEN $4 THEN FALSE ELSE schedule_enabled END
+            WHERE channel_id=$1
+        """, channel_id, next_run, queue_index, disable)
+
+
+# HOURLY POST — isolated per-channel storage
