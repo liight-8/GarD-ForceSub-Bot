@@ -603,6 +603,93 @@ def link_rotate_router(bot: Bot, owner_id: int) -> Router:
             show_alert=revoke_failed,
         )
 
+    @router.callback_query(F.data == "lr:upload_channels")
+    async def upload_channels(call: CallbackQuery, state: FSMContext):
+        if not is_owner(call.from_user.id):
+            return await call.answer("Access denied.", show_alert=True)
+        await state.clear()
+        channels = await get_upload_destination_channels()
+        rows = [[btn(ch["channel_name"][:32], f"lr:upload_channel:{ch['channel_id']}")] for ch in channels]
+        rows.append([btn("Add Channel", "lr:upload_add")])
+        rows.append([btn("Back", "lr:upload")])
+        text = "UPLOAD DESTINATION CHANNELS\n\nThis list is independent from Channel. Add destinations here to make them available for Upload Post."
+        if not channels:
+            text += "\n\nNo upload destinations have been added yet."
+        await call.message.edit_text(text, reply_markup=kb(rows))
+        await call.answer()
+
+    @router.callback_query(F.data == "lr:upload_add")
+    async def upload_add_start(call: CallbackQuery, state: FSMContext):
+        if not is_owner(call.from_user.id):
+            return await call.answer("Access denied.", show_alert=True)
+        await state.clear()
+        await state.set_state(LinkRotateFlow.add_channel)
+        await state.update_data(lr_add_source="upload")
+        await call.message.edit_text(
+            "ADD UPLOAD DESTINATION\n\nSend a public channel username (for example, @mychannel) or a private channel ID (for example, -1001234567890).\n\nThe bot must be an administrator with Post Messages and Invite Users permissions. This list is separate from Channel.",
+            reply_markup=kb([[btn("Back", "lr:upload_channels")]]),
+        )
+        await call.answer()
+
+    @router.callback_query(F.data.startswith("lr:upload_channel:"))
+    async def upload_channel_detail(call: CallbackQuery, state: FSMContext):
+        if not is_owner(call.from_user.id):
+            return await call.answer("Access denied.", show_alert=True)
+        try:
+            channel_id = int(call.data.split(":", 2)[2])
+        except (ValueError, IndexError):
+            return await call.answer("Invalid channel.", show_alert=True)
+        channel = next((ch for ch in await get_upload_destination_channels() if ch["channel_id"] == channel_id), None)
+        if not channel:
+            return await call.answer("Upload destination not found.", show_alert=True)
+        posts = await get_link_rotate_posts(channel_id)
+        await call.message.edit_text(
+            f"UPLOAD DESTINATION\n\nName: {channel['channel_name']}\nType: {channel['channel_type'].title()}\nPublished posts: {len(posts)}\nRotation: Every {ROTATION_MINUTES} minutes\n\nRemoving this destination stops future uploads and revokes its managed invite link. Existing Telegram posts are not deleted.",
+            reply_markup=kb([[btn("Remove Destination", f"lr:upload_remove_confirm:{channel_id}")], [btn("Back", "lr:upload_channels")]]),
+        )
+        await call.answer()
+
+    @router.callback_query(F.data.startswith("lr:upload_remove_confirm:"))
+    async def upload_remove_confirm(call: CallbackQuery):
+        if not is_owner(call.from_user.id):
+            return await call.answer("Access denied.", show_alert=True)
+        try:
+            channel_id = int(call.data.split(":", 2)[2])
+        except (ValueError, IndexError):
+            return await call.answer("Invalid channel.", show_alert=True)
+        channel = next((ch for ch in await get_upload_destination_channels() if ch["channel_id"] == channel_id), None)
+        if not channel:
+            return await call.answer("Upload destination not found.", show_alert=True)
+        await call.message.edit_text(
+            f"CONFIRM DESTINATION REMOVAL\n\n{channel['channel_name']}\n\nThis removes the channel from Upload Post only. Its posts remain in Telegram, but its managed invite links will be revoked. Continue?",
+            reply_markup=kb([[btn("Confirm Remove", f"lr:upload_remove_yes:{channel_id}"), btn("Cancel", f"lr:upload_channel:{channel_id}")]]),
+        )
+        await call.answer()
+
+    @router.callback_query(F.data.startswith("lr:upload_remove_yes:"))
+    async def upload_remove_yes(call: CallbackQuery):
+        if not is_owner(call.from_user.id):
+            return await call.answer("Access denied.", show_alert=True)
+        try:
+            channel_id = int(call.data.split(":", 2)[2])
+        except (ValueError, IndexError):
+            return await call.answer("Invalid channel.", show_alert=True)
+        channel = next((ch for ch in await get_upload_destination_channels() if ch["channel_id"] == channel_id), None)
+        if not channel:
+            return await call.answer("Upload destination not found.", show_alert=True)
+        for invite_link in (channel.get("pending_invite_link"), channel.get("current_invite_link")):
+            if invite_link:
+                try:
+                    await bot.revoke_chat_invite_link(chat_id=channel_id, invite_link=invite_link)
+                except TelegramBadRequest as exc:
+                    if not _already_revoked_error(exc):
+                        log.warning("Could not revoke upload destination link for %s: %s", channel_id, exc)
+                except Exception:
+                    log.exception("Could not revoke upload destination link for %s", channel_id)
+        await remove_link_rotate_channel(channel_id)
+        await call.message.edit_text("Upload destination removed. The Channel section was not changed.", reply_markup=kb([[btn("Back to Upload Destinations", "lr:upload_channels")]]))
+        await call.answer("Destination removed.")
+
     @router.callback_query(F.data == "lr:upload")
     async def upload_start(call: CallbackQuery, state: FSMContext):
         if not is_owner(call.from_user.id):
