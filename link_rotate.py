@@ -476,8 +476,13 @@ def link_rotate_router(bot: Bot, owner_id: int) -> Router:
                 invite.invite_link,
             )
             if not added:
-                with asyncio.CancelledError:
-                    pass
+                try:
+                    await bot.revoke_chat_invite_link(
+                        chat_id=channel.id,
+                        invite_link=invite.invite_link,
+                    )
+                except Exception:
+                    log.warning("Could not revoke duplicate invite link for channel %s", channel.id)
                 return await message.answer(
                     "This channel is already added.",
                     reply_markup=kb([[btn("Back to Channels", "lr:channels")]]),
