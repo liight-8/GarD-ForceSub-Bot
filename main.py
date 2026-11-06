@@ -357,38 +357,41 @@ async def owner_menu(callback: CallbackQuery, state: FSMContext):
 
     elif key == "owner_strict":
         text = (
-            "STRICT ENTRY\\n\\n"
-            "Manage the complete verification journey from Backup Channels to the Target Channel.\\n\\n"
-            "BACKUP CHANNEL: Users must complete every configured channel requirement.\\n"
-            "TARGET CHANNEL: The final destination users can request to join.\\n"
-            "INTRO / OUTRO: Customize the messages shown during verification and after entry.\\n"
-            "USER DECLINE: Manually decline a saved pending request when necessary."
+            "STRICT ENTRY\n\n"
+            "Manage the complete user-verification journey.\n\n"
+            "FEATURES\n\n"
+            "• BACKUP CHANNEL — Users must complete every configured requirement.\n"
+            "• TARGET CHANNEL — The final destination users can request to join.\n"
+            "• INTRO / OUTRO — Customize verification and welcome messages.\n"
+            "• USER DECLINE — Manually decline a pending request when required."
         )
         markup = strict_entry_keyboard()
 
     elif key == "owner_force":
         text = (
-            "BACKUP CHANNEL\\n\\n"
-            "These are mandatory verification channels. Users must complete every configured channel before the Target Channel becomes available.\\n\\n"
-            "SETUP GUIDE\\n"
-            "1. Add GarD as an administrator in each channel.\\n"
-            "2. Allow the bot to create invite links and receive join requests.\\n"
-            "3. Add up to 4 backup channels.\\n"
-            "4. Use View Channels to review your setup.\\n\\n"
-            "Use Edit Channel to update an entry or Remove Channel to delete it."
+            "BACKUP CHANNEL\n\n"
+            "Users must complete every configured Backup Channel requirement before the Target Channel is unlocked.\n\n"
+            "SETUP GUIDE\n\n"
+            "1. Add GarD as an administrator in each channel.\n"
+            "2. Grant permission to create invite links and receive join requests.\n"
+            "3. Add up to 4 Backup Channels.\n"
+            "4. Select View Channels to review your setup.\n\n"
+            "CHANNEL MANAGEMENT\n\n"
+            "• Edit Channel — Update a saved channel.\n"
+            "• Remove Channel — Delete a channel from this list."
         )
         markup = force_sub_keyboard()
 
     elif key == "owner_main_channel":
         text = (
-            "TARGET CHANNEL\\n\\n"
-            "This is the final destination shown after users complete all Backup Channel requirements.\\n\\n"
-            "SETUP GUIDE\\n"
-            "1. Add GarD as an administrator in the target channel.\\n"
-            "2. Grant Invite Users permission so GarD can create individual Join Request links.\\n"
-            "3. Select Set Main and send the numeric Channel ID.\\n"
-            "4. Use View Main to verify the saved destination.\\n\\n"
-            "Users are approved only after all required Backup Channel conditions are complete."
+            "TARGET CHANNEL\n\n"
+            "This is the final destination users can request to join after completing all Backup Channel requirements.\n\n"
+            "SETUP GUIDE\n\n"
+            "1. Add GarD as an administrator in the target channel.\n"
+            "2. Grant the Invite Users permission.\n"
+            "3. Select Set Main and send the numeric Channel ID.\n"
+            "4. Select View Main to verify the saved destination.\n\n"
+            "Join requests are approved only after every required Backup Channel condition is complete."
         )
         markup = main_channel_keyboard()
 
@@ -414,13 +417,13 @@ async def owner_menu(callback: CallbackQuery, state: FSMContext):
 
     elif key == "owner_join_request":
         text = (
-            "REQUEST APPROVAL\\n\\n"
-            "Automatically approve join requests for channels managed by this module.\\n\\n"
-            "SETUP GUIDE\\n"
-            "1. Add GarD as an administrator in the channel.\\n"
-            "2. Grant Invite Users permission.\\n"
-            "3. Add the channel using New Channel.\\n"
-            "4. Share that channel's Join Request invite link with users.\\n\\n"
+            "REQUEST APPROVAL\n\n"
+            "Automatically approve join requests for channels managed by this module.\n\n"
+            "SETUP GUIDE\n"
+            "1. Add GarD as an administrator in the channel.\n"
+            "2. Grant Invite Users permission.\n"
+            "3. Add the channel using New Channel.\n"
+            "4. Share that channel's Join Request invite link with users.\n\n"
             "Use View Channel to inspect a destination, Stats to review recorded joins and current membership, or Remove Channel to stop managing it here."
         )
         markup = InlineKeyboardMarkup(inline_keyboard=[
@@ -446,27 +449,33 @@ async def owner_menu(callback: CallbackQuery, state: FSMContext):
 
     elif key == "owner_broadcast":
         text = (
-            "BROADCAST\\n\\n"
-            "Send a message to registered users, schedule a future broadcast, or review delivery history.\\n\\n"
-            "NEW BROADCAST: Prepare content, add optional URL buttons, review the preview, then confirm.\\n"
-            "SCHEDULED POST: Set content and a future delivery time in India Standard Time (IST).\\n"
-            "POST HISTORY: Inspect previous delivery reports.\\n"
-            "BROADCAST STATS: View overall delivery totals."
+            "BROADCAST\n\n"
+            "Send messages to registered users and review delivery activity.\n\n"
+            "FEATURES\n\n"
+            "• NEW BROADCAST — Prepare content, add optional URL buttons, review the preview, and confirm delivery.\n"
+            "• SCHEDULED POST — Set content and a future delivery time in India Standard Time (IST).\n"
+            "• POST HISTORY — Review previous delivery reports.\n"
+            "• BROADCAST STATS — View overall delivery totals."
         )
         markup = broadcast_keyboard()
 
     elif key == "owner_instructions":
-        text = "INTRO\\n\\nThis message appears on the user verification page. Keep it clear and explain exactly which channel steps users must complete."
+        text = (
+            "INTRO\n\n"
+            "This message appears on the user verification page.\n\n"
+            "Write clear, short instructions that explain which channels users must join or request to join."
+        )
         markup = instructions_keyboard()
 
     elif key == "owner_stats":
         text = (
-            "USER MANAGEMENT\\n\\n"
-            "Review your registered audience and monitor growth.\\n\\n"
-            "OVERVIEW: Total, active, blocked and recently registered users.\\n"
-            "USER DETAILS: Browse profiles or search by Telegram ID.\\n"
-            "GROWTH STATS: Compare daily, weekly and monthly growth.\\n"
-            "ACTIVITY: Review active and blocked account totals."
+            "USER MANAGEMENT\n\n"
+            "Review your registered audience and monitor growth.\n\n"
+            "FEATURES\n\n"
+            "• OVERVIEW — Total, active, blocked and recently registered users.\n"
+            "• USER DETAILS — Browse profiles or search by Telegram ID.\n"
+            "• GROWTH STATS — Compare daily, weekly and monthly growth.\n"
+            "• ACTIVITY — Review active and blocked account totals."
         )
         markup = stats_keyboard()
 
@@ -826,7 +835,7 @@ async def remove_select(callback: CallbackQuery):
         return await callback.answer("Channel is no longer configured.", show_alert=True)
 
     await callback.message.edit_text(
-        f"REMOVE CHANNEL?\\n\\nAre you sure you want to remove {selected['channel_name']}?",
+        f"REMOVE CHANNEL?\n\nAre you sure you want to remove {selected['channel_name']}?",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="Confirm Remove", callback_data=f"remove_confirm:{channel_id}"),
              InlineKeyboardButton(text="Cancel", callback_data="force_remove")]
@@ -973,7 +982,7 @@ async def main_remove(callback: CallbackQuery):
         return await callback.answer("No Main Channel is configured.", show_alert=True)
 
     await callback.message.edit_text(
-        f"REMOVE MAIN CHANNEL?\\n\\nAre you sure you want to remove channel {channel_id}?",
+        f"REMOVE MAIN CHANNEL?\n\nAre you sure you want to remove channel {channel_id}?",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="Confirm Remove", callback_data="main_channel_remove_yes"),
              InlineKeyboardButton(text="Cancel", callback_data="main_channel_remove_cancel")]
