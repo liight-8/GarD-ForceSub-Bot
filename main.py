@@ -22,6 +22,7 @@ import database as db
 
 from management_features import feature_router, scheduled_broadcast_worker
 from request_approval import request_approval_router, process_request_approval_join
+from hourly_post import hourly_post_router, hourly_post_worker
 
 from keyboards import (
     owner_main_keyboard,
@@ -1257,6 +1258,7 @@ async def run_http():
 # Register the advanced User Management and Broadcast modules.
 dp.include_router(feature_router(bot, OWNER_ID))
 dp.include_router(request_approval_router(bot, OWNER_ID))
+dp.include_router(hourly_post_router(bot, OWNER_ID))
 
 
 async def main():
@@ -1267,6 +1269,7 @@ async def main():
 
     runner = await run_http()
     scheduled_task = asyncio.create_task(scheduled_broadcast_worker(bot))
+    hourly_task = asyncio.create_task(hourly_post_worker(bot))
 
     try:
         log.info("GarD bot starting")
@@ -1278,8 +1281,11 @@ async def main():
 
     finally:
         scheduled_task.cancel()
+        hourly_task.cancel()
         with suppress(asyncio.CancelledError):
             await scheduled_task
+        with suppress(asyncio.CancelledError):
+            await hourly_task
         await runner.cleanup()
         await db.close_db()
         await bot.session.close()
