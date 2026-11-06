@@ -523,11 +523,11 @@ def link_rotate_router(bot: Bot, owner_id: int) -> Router:
             channel_id = int(call.data.split(":", 2)[2])
         except (ValueError, IndexError):
             return await call.answer("Invalid channel.", show_alert=True)
-        await call.answer("Rotating invite link...")
         ok, result = await rotate_channel_now(bot, channel_id)
         await show_channel(call.message, channel_id)
         if not ok:
             log.warning("Manual Link Rotate did not complete for %s: %s", channel_id, result)
+        await call.answer(result, show_alert=not ok)
 
     @router.callback_query(F.data.startswith("lr:remove_confirm:"))
     async def remove_confirm(call: CallbackQuery):
