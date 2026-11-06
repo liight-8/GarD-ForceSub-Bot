@@ -724,7 +724,7 @@ async def set_hourly_interval(channel_id, minutes):
         """, channel_id, minutes)
 
 
-async def toggle_hourly_mode(channel_id, mode, enabled):
+async def toggle_hourly_mode(channel_id, mode, enabled, scheduled_start=None):
     async with _pool.acquire() as c:
         if mode == "interval":
             await c.execute("""
@@ -737,17 +737,16 @@ async def toggle_hourly_mode(channel_id, mode, enabled):
             await c.execute("""
                 UPDATE gard_hourly_settings SET schedule_enabled=$2,
                 interval_enabled=CASE WHEN $2 THEN FALSE ELSE interval_enabled END,
-                next_run=CASE WHEN $2 THEN NOW() ELSE NULL END
+                next_run=CASE WHEN $2 THEN $3 ELSE NULL END
                 WHERE channel_id=$1
-            """, channel_id, enabled)
+            """, channel_id, enabled, scheduled_start)
 
 
 async def set_hourly_schedule(channel_id, times):
     import json
     async with _pool.acquire() as c:
         await c.execute("""
-            UPDATE gard_hourly_settings SET schedule_times=$2::jsonb,
-            next_run=CASE WHEN schedule_enabled THEN NOW() ELSE next_run END
+            UPDATE gard_hourly_settings SET schedule_times=$2::jsonb
             WHERE channel_id=$1
         """, channel_id, json.dumps(times))
 
