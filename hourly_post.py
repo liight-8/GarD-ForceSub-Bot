@@ -257,7 +257,7 @@ def hourly_post_router(bot: Bot, owner_id: int) -> Router:
     async def remove_channel_confirm(call: CallbackQuery):
         if not is_owner(call.from_user.id):
             return await call.answer("Access denied", show_alert=True)
-        _, _, _, feature_name, channel_raw = call.data.split(":")
+        _, _, feature_name, channel_raw = call.data.split(":")
         channel_id = int(channel_raw)
         await call.message.edit_text(
             "REMOVE CHANNEL?\n\n"
@@ -471,10 +471,6 @@ def hourly_post_router(bot: Bot, owner_id: int) -> Router:
                 return await message.answer("Maximum 8 URL buttons. Send the links again.")
         await save_post(message, state, data, links)
 
-    @router.callback_query(F.data.startswith("hp:links_skip:"))
-    async def links_skip_duplicate_guard(call: CallbackQuery):
-        # The primary handler above owns this callback; this handler is intentionally unused.
-        await call.answer()
 
     @router.callback_query(F.data.startswith("hp:posts:"))
     async def posts(call: CallbackQuery, state: FSMContext):
