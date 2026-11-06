@@ -911,9 +911,12 @@ def link_rotate_router(bot: Bot, owner_id: int) -> Router:
         if not is_owner(call.from_user.id):
             return await call.answer("Access denied.", show_alert=True)
         data = await state.get_data()
+        if data.get("lr_publishing"):
+            return await call.answer("Publishing is already in progress.", show_alert=True)
         if not data.get("lr_source_message") or not data.get("lr_selected_channels") or not data.get("lr_button_text"):
             await state.clear()
             return await call.answer("Upload session expired. Please prepare the post again.", show_alert=True)
+        await state.update_data(lr_publishing=True)
 
         selected_ids = data["lr_selected_channels"]
         button_text = data["lr_button_text"]
