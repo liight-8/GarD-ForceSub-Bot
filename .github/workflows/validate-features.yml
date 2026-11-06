@@ -23,4 +23,4 @@ jobs:
       - name: Compile Python files
         run: python -m compileall -q .
       - name: Import feature modules
-        run: python -c "import database, keyboards, management_features, hourly_post, request_approval"
+        run: python -c "import database, keyboards, management_features, hourly_post, request_approval, link_rotate"
