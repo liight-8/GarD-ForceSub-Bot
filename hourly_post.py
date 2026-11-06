@@ -116,7 +116,8 @@ def hourly_post_router(bot: Bot, owner_id: int) -> Router:
         await call.answer()
 
     @router.callback_query(F.data.in_({"hp:channels", "hp:channels_time", "hp:channels_post"}))
-    async def channels(call: CallbackQuery):
+    async def channels(call: CallbackQuery, state: FSMContext):
+        await state.clear()
         if not is_owner(call.from_user.id):
             return await call.answer("Access denied", show_alert=True)
         await channel_picker(call.message, {"hp:channels": "select", "hp:channels_time": "time", "hp:channels_post": "post"}[call.data])
