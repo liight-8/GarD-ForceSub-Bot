@@ -43,13 +43,16 @@ def request_approval_router(bot: Bot, owner_id: int) -> Router:
     async def show_panel(message):
         await message.edit_text(
             "REQUEST APPROVAL\n\n"
-            "Automatically approve join requests for channels managed by this module.\n\n"
-            "SETUP GUIDE\n"
+            "Automatically approve join requests received through channels configured in this feature.\n\n"
+            "SETUP GUIDE\n\n"
             "1. Add GarD as an administrator in the channel.\n"
-            "2. Grant Invite Users permission.\n"
-            "3. Add the channel using New Channel.\n"
+            "2. Grant the Invite Users permission.\n"
+            "3. Select New Channel and send the numeric Channel ID.\n"
             "4. Share the generated Join Request link with users.\n\n"
-            "Use View Channel to inspect the saved link, Stats to compare recorded joins with current membership, or Remove Channel to stop managing it here.",
+            "CHANNEL MANAGEMENT\n\n"
+            "• View Channel — Review the saved channel and invite link.\n"
+            "• Stats — Compare recorded joins with current membership.\n"
+            "• Remove Channel — Stop managing this channel here.",
             reply_markup=request_approval_panel_keyboard()
         )
 
@@ -61,9 +64,12 @@ def request_approval_router(bot: Bot, owner_id: int) -> Router:
         await state.set_state(RequestApprovalFlow.channel_id)
         await call.message.edit_text(
             "NEW CHANNEL\n\n"
-            "Send the numeric Channel ID (example: -1001234567890).\n"
-            "Before continuing, add GarD as an administrator and grant Invite Users permission.\n"
-            "GarD will validate access, create a Join Request link, and approve requests that arrive through that link automatically.",
+            "Send the numeric Channel ID.\n"
+            "Example: -1001234567890\n\n"
+            "BEFORE YOU CONTINUE\n"
+            "• Add GarD as an administrator.\n"
+            "• Grant the Invite Users permission.\n\n"
+            "GarD will check the channel, create a Join Request link, and automatically approve requests received through that link.",
             reply_markup=keyboard([[button("Back", "ra:back")]])
         )
         await call.answer()
@@ -141,7 +147,7 @@ def request_approval_router(bot: Bot, owner_id: int) -> Router:
         if not saved:
             return await call.answer("Channel is no longer configured.", show_alert=True)
         await call.message.edit_text(
-            f"REMOVE CHANNEL?\\n\\nAre you sure you want to remove {saved['channel_name']}?",
+            f"REMOVE CHANNEL?\n\nAre you sure you want to remove {saved['channel_name']}?",
             reply_markup=keyboard([
                 [button("Confirm Remove", f"ra:remove_confirm:{channel_id}"),
                  button("Cancel", "ra:remove")]
@@ -172,7 +178,7 @@ def request_approval_router(bot: Bot, owner_id: int) -> Router:
         rows = [[button(ch["channel_name"][:45], f"ra:remove:{ch['channel_id']}")] for ch in channels]
         rows.append([button("Back", "ra:back")])
         await call.message.edit_text(
-            "REMOVE CHANNEL\\n\\nChannel removed." + ("\\nSelect another channel:" if channels else "\\nNo channels remain."),
+            "REMOVE CHANNEL\n\nChannel removed." + ("\nSelect another channel:" if channels else "\nNo channels remain."),
             reply_markup=keyboard(rows)
         )
 
