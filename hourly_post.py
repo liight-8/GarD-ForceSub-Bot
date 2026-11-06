@@ -274,7 +274,7 @@ def hourly_post_router(bot: Bot, owner_id: int) -> Router:
     async def remove_channel_yes(call: CallbackQuery):
         if not is_owner(call.from_user.id):
             return await call.answer("Access denied", show_alert=True)
-        _, _, _, feature_name, channel_raw = call.data.split(":")
+        _, _, feature_name, channel_raw = call.data.split(":")
         await db.remove_hourly_feature_channel(feature_name, int(channel_raw))
         await show_channels(call.message, feature_name)
         await call.answer("Channel removed.")
