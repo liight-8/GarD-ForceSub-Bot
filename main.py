@@ -771,7 +771,7 @@ async def remove_select(callback: CallbackQuery):
 
     await callback.message.edit_text(
         f"REMOVE CHANNEL?\\n\\nAre you sure you want to remove {selected['channel_name']}?",
-        reply_markup=kb([
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="Confirm Remove", callback_data=f"remove_confirm:{channel_id}"),
              InlineKeyboardButton(text="Cancel", callback_data="force_remove")]
         ])
@@ -918,7 +918,7 @@ async def main_remove(callback: CallbackQuery):
 
     await callback.message.edit_text(
         f"REMOVE MAIN CHANNEL?\\n\\nAre you sure you want to remove channel {channel_id}?",
-        reply_markup=kb([
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="Confirm Remove", callback_data="main_channel_remove_yes"),
              InlineKeyboardButton(text="Cancel", callback_data="main_channel_remove_cancel")]
         ])
