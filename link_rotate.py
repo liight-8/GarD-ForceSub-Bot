@@ -924,9 +924,12 @@ def link_rotate_router(bot: Bot, owner_id: int) -> Router:
         await call.answer("Publishing confirmed.")
         sent_count = 0
         failed_channels = []
+        upload_destination_ids = {
+            ch["channel_id"] for ch in await get_upload_destination_channels()
+        }
         for channel_id in selected_ids:
             channel = await get_link_rotate_channel(channel_id)
-            if not channel or channel.get("source") != "upload":
+            if not channel or channel_id not in upload_destination_ids:
                 failed_channels.append(str(channel_id))
                 continue
             invite_link = channel.get("pending_invite_link") or channel["current_invite_link"]
