@@ -143,7 +143,7 @@ async def get_link_rotate_channel(channel_id):
     async with db._pool.acquire() as conn:
         row = await conn.fetchrow("""
             SELECT channel_id, channel_name, channel_type, current_invite_link,
-                   pending_invite_link, added_at, last_rotated_at, next_rotation_at
+                   pending_invite_link, added_at, last_rotated_at, next_rotation_at, source
             FROM gard_link_rotate_channels
             WHERE channel_id=$1
         """, channel_id)
