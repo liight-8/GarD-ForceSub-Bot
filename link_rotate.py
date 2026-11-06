@@ -87,6 +87,13 @@ async def init_link_rotate_tables():
             )
         """)
         await conn.execute("""
+            DELETE FROM gard_link_rotate_upload_destinations u
+            WHERE NOT EXISTS (
+                SELECT 1 FROM gard_link_rotate_channels c
+                WHERE c.channel_id=u.channel_id
+            )
+        """)
+        await conn.execute("""
             CREATE INDEX IF NOT EXISTS gard_link_rotate_due_idx
             ON gard_link_rotate_channels(next_rotation_at)
         """)
