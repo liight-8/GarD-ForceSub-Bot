@@ -217,7 +217,8 @@ def hourly_post_router(bot: Bot, owner_id: int) -> Router:
             return await call.answer("Upload posts in Manage Post first.", show_alert=True)
         if mode == "schedule" and enabled and not (ch["schedule_times"] or []):
             return await call.answer("Set schedule times first.", show_alert=True)
-        await db.toggle_hourly_mode(channel_id, mode, enabled)
+        first_run = next_scheduled_run(ch.get("schedule_times") or [], datetime.now(IST)) if enabled and mode == "schedule" else None
+        await db.toggle_hourly_mode(channel_id, mode, enabled, first_run)
         await call.answer("ON" if enabled else "OFF", show_alert=True)
         await time_menu_refresh(call.message, channel_id)
 
