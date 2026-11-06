@@ -728,16 +728,18 @@ def link_rotate_router(bot: Bot, owner_id: int) -> Router:
         channel = next((ch for ch in await get_upload_destination_channels() if ch["channel_id"] == channel_id), None)
         if not channel:
             return await call.answer("Upload destination not found.", show_alert=True)
-        for invite_link in (channel.get("pending_invite_link"), channel.get("current_invite_link")):
-            if invite_link:
-                try:
-                    await bot.revoke_chat_invite_link(chat_id=channel_id, invite_link=invite_link)
-                except TelegramBadRequest as exc:
-                    if not _already_revoked_error(exc):
-                        log.warning("Could not revoke upload destination link for %s: %s", channel_id, exc)
-                except Exception:
-                    log.exception("Could not revoke upload destination link for %s", channel_id)
-        await remove_link_rotate_channel(channel_id)
+        await remove_upload_destination(channel_id)
+        if channel.get("source") == "upload":
+            for invite_link in (channel.get("pending_invite_link"), channel.get("current_invite_link")):
+                if invite_link:
+                    try:
+                        await bot.revoke_chat_invite_link(chat_id=channel_id, invite_link=invite_link)
+                    except TelegramBadRequest as exc:
+                        if not _already_revoked_error(exc):
+                            log.warning("Could not revoke upload destination link for %s: %s", channel_id, exc)
+                    except Exception:
+                        log.exception("Could not revoke upload destination link for %s", channel_id)
+            await remove_link_rotate_channel(channel_id)
         await call.message.edit_text("Upload destination removed. The Channel section was not changed.", reply_markup=kb([[btn("Back to Upload Destinations", "lr:upload_channels")]]))
         await call.answer("Destination removed.")
 
