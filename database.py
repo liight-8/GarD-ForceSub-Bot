@@ -118,6 +118,7 @@ async def init_db():
             )
         """)
 
+    await init_hourly_post_tables()
 
 async def close_db():
     global _pool
