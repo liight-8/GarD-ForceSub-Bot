@@ -658,9 +658,11 @@ async def init_hourly_post_tables():
                 mode TEXT NOT NULL DEFAULT 'auto' CHECK(mode IN ('auto','queue')),
                 source_chat BIGINT,
                 message_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+                link_buttons JSONB NOT NULL DEFAULT '[]'::jsonb,
                 queue_index INTEGER NOT NULL DEFAULT 0
             )
         """)
+        await c.execute("ALTER TABLE gard_hourly_settings ADD COLUMN IF NOT EXISTS link_buttons JSONB NOT NULL DEFAULT '[]'::jsonb")
 
 
 async def add_hourly_channel(channel_id, channel_name):
@@ -680,7 +682,7 @@ async def add_hourly_channel(channel_id, channel_name):
 def _decode_hourly_row(row):
     import json
     data = dict(row)
-    for key in ("schedule_times", "message_ids"):
+    for key in ("schedule_times", "message_ids", "link_buttons"):
         if isinstance(data.get(key), str):
             data[key] = json.loads(data[key])
     return data
@@ -751,14 +753,14 @@ async def set_hourly_schedule(channel_id, times):
         """, channel_id, json.dumps(times))
 
 
-async def set_hourly_content(channel_id, mode, source_chat, message_ids):
+async def set_hourly_content(channel_id, mode, source_chat, message_ids, link_buttons=None):
     import json
     async with _pool.acquire() as c:
         await c.execute("""
             UPDATE gard_hourly_settings
-            SET mode=$2, source_chat=$3, message_ids=$4::jsonb, queue_index=0
+            SET mode=$2, source_chat=$3, message_ids=$4::jsonb, link_buttons=$5::jsonb, queue_index=0
             WHERE channel_id=$1
-        """, channel_id, mode, source_chat, json.dumps(message_ids))
+        """, channel_id, mode, source_chat, json.dumps(message_ids), json.dumps(link_buttons or []))
 
 
 async def get_due_hourly_channels():
