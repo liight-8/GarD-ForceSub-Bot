@@ -503,36 +503,61 @@ def link_rotate_router(bot: Bot, owner_id: int) -> Router:
             if member.status != "creator" and not getattr(member, "can_post_messages", False):
                 return await message.answer("The bot needs the Post Messages permission to publish channel posts.")
             add_source = (await state.get_data()).get("lr_add_source", "channel")
-            if await get_link_rotate_channel(channel.id):
-                await state.clear()
-                return await message.answer(
-                    "This channel is already registered in the other channel manager. Each channel can belong to only one list.",
-                    reply_markup=kb([[btn("Back", "lr:upload_channels" if add_source == "upload" else "lr:channels")]]),
-                )
-            invite = await bot.create_chat_invite_link(
-                chat_id=channel.id,
-                name="GarD Link Rotate",
-            )
             channel_type = "public" if channel.username else "private"
-            added = await add_link_rotate_channel(
-                channel.id,
-                channel.title or str(channel.id),
-                channel_type,
-                invite.invite_link,
-                source=add_source,
-            )
-            if not added:
-                try:
-                    await bot.revoke_chat_invite_link(
+            existing = await get_link_rotate_channel(channel.id)
+
+            if add_source == "upload":
+                if existing:
+                    # Reuse the existing rotation record without changing the Channel list.
+                    added = await add_upload_destination(channel.id)
+                    if not added:
+                        await state.clear()
+                        return await message.answer(
+                            "This channel is already in the Upload Post destination list.",
+                            reply_markup=kb([[btn("Back", "lr:upload_channels")]]),
+                        )
+                else:
+                    invite = await bot.create_chat_invite_link(
                         chat_id=channel.id,
-                        invite_link=invite.invite_link,
+                        name="GarD Upload Post",
                     )
-                except Exception:
-                    log.warning("Could not revoke duplicate invite link for channel %s", channel.id)
-                return await message.answer(
-                    "This channel is already added.",
-                    reply_markup=kb([[btn("Back to Channels", "lr:channels")]]),
+                    created = await add_link_rotate_channel(
+                        channel.id,
+                        channel.title or str(channel.id),
+                        channel_type,
+                        invite.invite_link,
+                        source="upload",
+                    )
+                    if not created:
+                        with suppress(Exception):
+                            await bot.revoke_chat_invite_link(chat_id=channel.id, invite_link=invite.invite_link)
+                        return await message.answer("Could not register this destination. Please try again.")
+                    await add_upload_destination(channel.id)
+            else:
+                if existing:
+                    await state.clear()
+                    return await message.answer(
+                        "This channel is already added.",
+                        reply_markup=kb([[btn("Back to Channels", "lr:channels")]]),
+                    )
+                invite = await bot.create_chat_invite_link(
+                    chat_id=channel.id,
+                    name="GarD Link Rotate",
                 )
+                added = await add_link_rotate_channel(
+                    channel.id,
+                    channel.title or str(channel.id),
+                    channel_type,
+                    invite.invite_link,
+                    source="channel",
+                )
+                if not added:
+                    with suppress(Exception):
+                        await bot.revoke_chat_invite_link(chat_id=channel.id, invite_link=invite.invite_link)
+                    return await message.answer(
+                        "This channel is already added.",
+                        reply_markup=kb([[btn("Back to Channels", "lr:channels")]]),
+                    )
         except Exception as exc:
             log.exception("Could not add Link Rotate channel")
             return await message.answer(
@@ -544,9 +569,8 @@ def link_rotate_router(bot: Bot, owner_id: int) -> Router:
             f"Channel added successfully.\n\n"
             f"Name: {channel.title or channel.id}\n"
             f"Type: {channel_type.title()}\n"
-            f"First invite link created.\n"
-            f"Automatic rotation starts in {ROTATION_MINUTES} minutes.",
-            reply_markup=kb([[btn("Back to Channels", "lr:upload_channels" if add_source == "upload" else "lr:channels")]]),
+            f"Automatic invite-link rotation starts within {ROTATION_MINUTES} minutes.",
+            reply_markup=kb([[btn("Back", "lr:upload_channels" if add_source == "upload" else "lr:channels")]]),
         )
 
     @router.callback_query(F.data.startswith("lr:channel:"))
