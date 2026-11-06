@@ -696,7 +696,7 @@ async def get_hourly_channels():
             JOIN gard_hourly_settings s USING(channel_id)
             ORDER BY ch.added_at, ch.channel_id
         """)
-        return [dict(r) for r in rows]
+        return [_decode_hourly_row(r) for r in rows]
 
 
 async def remove_hourly_channel(channel_id):
@@ -712,7 +712,7 @@ async def get_hourly_channel(channel_id):
             FROM gard_hourly_channels ch JOIN gard_hourly_settings s USING(channel_id)
             WHERE ch.channel_id=$1
         """, channel_id)
-        return dict(row) if row else None
+        return _decode_hourly_row(row) if row else None
 
 
 async def set_hourly_interval(channel_id, minutes):
