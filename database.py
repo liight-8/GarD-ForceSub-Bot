@@ -832,9 +832,14 @@ async def init_hourly_post_v2_tables():
             CREATE INDEX IF NOT EXISTS gard_hourly_posts_due_idx
             ON gard_hourly_posts(feature, status, next_run)
         """)
+        await c.execute("ALTER TABLE gard_hourly_features ALTER COLUMN paused_at SET DEFAULT NOW()")
         await c.execute("""
             INSERT INTO gard_hourly_features(feature) VALUES ('interval'), ('schedule')
             ON CONFLICT(feature) DO NOTHING
+        """)
+        await c.execute("""
+            UPDATE gard_hourly_features SET paused_at=NOW()
+            WHERE enabled=FALSE AND paused_at IS NULL
         """)
 
 
