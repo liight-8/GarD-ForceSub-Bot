@@ -57,7 +57,7 @@ def hourly_post_router(bot: Bot, owner_id: int) -> Router:
 
     async def show_home(target):
         await target.edit_text(
-            "HOURLY POST\n\nChoose the posting service you want to manage.",
+            "HOURLY POST\n\nAutomate channel publishing with two independent services.\n\nINTERVAL: Repeat each post at a fixed interval, such as 15m or 2h.\nSCHEDULE: Publish a post once at a date and time you choose.\n\nEach service has its own channels and posts. Use its ON/OFF control to pause or resume that service without deleting saved posts.",
             reply_markup=kb([
                 [btn("Interval", "hp:feature:interval"), btn("Schedule", "hp:feature:schedule")],
                 [btn("Back", "owner_back")]
@@ -69,9 +69,10 @@ def hourly_post_router(bot: Bot, owner_id: int) -> Router:
         status = "ON" if state["enabled"] else "OFF"
         await target.edit_text(
             f"{FEATURES[feature]}\n\n"
-            "Channel: manage channels for this feature only.\n"
-            "Upload Post: add multiple independent posts and set their timing during upload.\n"
-            f"Service: {status}",
+            "CHANNEL: Add, view or remove destinations for this service only. The other service has a separate channel list.\n"
+            "UPLOAD POST: Create a post, add its content, set its timing and optional URL buttons.\n"
+            "SERVICE ON/OFF: Pause or resume all automatic publishing for this service. Saved posts are kept when the service is OFF.\n\n"
+            f"Current service status: {status}",
             reply_markup=kb([
                 [btn("Channel", f"hp:channels:{feature}")],
                 [btn("Upload Post", f"hp:upload:{feature}")],
@@ -90,7 +91,8 @@ def hourly_post_router(bot: Bot, owner_id: int) -> Router:
         rows.append([btn("Back", f"hp:feature:{feature}")])
         await target.edit_text(
             f"{FEATURES[feature]} — CHANNELS\n\n"
-            "Channels added here are independent from the other feature.",
+            "This destination list belongs only to this service. Adding or removing a channel here does not change the other service.\n\n"
+            "SETUP: Add the bot as a channel administrator, then send its public @username or private numeric Channel ID.",
             reply_markup=kb(rows)
         )
 
@@ -213,7 +215,8 @@ def hourly_post_router(bot: Bot, owner_id: int) -> Router:
         await call.message.edit_text(
             f"ADD CHANNEL TO {FEATURES[feature_name]}\n\n"
             "Send the channel username or numeric Channel ID.\n"
-            "The bot must be an administrator in that channel.",
+            "The bot must be an administrator with permission to publish messages.\n"
+            "Use @channelname for public channels or a numeric ID such as -1001234567890 for private channels.",
             reply_markup=kb([[btn("Back", f"hp:channels:{feature_name}")]])
         )
         await call.answer()
@@ -297,7 +300,7 @@ def hourly_post_router(bot: Bot, owner_id: int) -> Router:
             )
         else:
             await call.message.edit_text(
-                f"UPLOAD POST — {FEATURES[feature_name]}\n\nChoose the destination channel.",
+                f"UPLOAD POST — {FEATURES[feature_name]}\n\nChoose the destination channel for this post. Only channels added to this service are shown here.",
                 reply_markup=kb(rows)
             )
         await call.answer()
@@ -307,7 +310,8 @@ def hourly_post_router(bot: Bot, owner_id: int) -> Router:
             f"UPLOAD POST — {FEATURES[feature_name]}\n\n"
             "Send the content for this post. Text, photos, videos, GIFs, documents and other Telegram messages are accepted.\n"
             "You can send up to 20 messages (including an album), then send DONE.\n\n"
-            "This upload becomes one independently controlled post.",
+            "After DONE, set the repeat interval or one-time schedule, then add optional URL buttons.\n"
+            "This upload becomes one independently controlled post. It will publish only while this service is ON.",
             reply_markup=kb([[btn("Cancel", f"hp:feature:{feature_name}")]])
         )
         await state.clear()
@@ -341,11 +345,13 @@ def hourly_post_router(bot: Bot, owner_id: int) -> Router:
             feature_name = data["hourly_feature"]
             next_state = HourlyFlow.interval_value if feature_name == "interval" else HourlyFlow.schedule_value
             prompt = (
-                "Set the repeat interval for this post.\n"
-                "Use 1m–60m or 1h–24h. Examples: 5m, 30m, 1h, 6h."
+                "INTERVAL SETUP\nSet how often this post should repeat.\n"
+                "Use 1m–60m or 1h–24h. Examples: 5m, 30m, 1h, 6h.\n"
+                "Enter one value only. The post remains saved until you stop or remove it."
                 if feature_name == "interval" else
-                "Set the date and time for this post in India time (IST).\n"
-                "Format: YYYY-MM-DD HH:MM\nExample: 2026-11-10 18:30."
+                "SCHEDULE SETUP\nSet the one-time publication date and time in India Standard Time (IST).\n"
+                "Format: YYYY-MM-DD HH:MM\nExample: 2026-11-10 18:30.\n"
+                "The time must be in the future."
             )
             await state.set_state(next_state)
             try:
@@ -378,9 +384,9 @@ def hourly_post_router(bot: Bot, owner_id: int) -> Router:
         await state.set_state(HourlyFlow.link_buttons)
         feature_name = data["hourly_feature"]
         prompt = (
-            "Optional: add URL buttons, one per line:\n"
+            "OPTIONAL URL BUTTONS\nAdd one button per line using this exact format:\n"
             "Button text | https://example.com\n\n"
-            "Send SKIP if no buttons are needed."
+            "You can add up to 8 HTTPS buttons. Send SKIP or press Skip links if no buttons are needed."
         )
         await message.bot.edit_message_text(
             prompt,
