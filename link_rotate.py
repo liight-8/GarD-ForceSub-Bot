@@ -786,11 +786,83 @@ def link_rotate_router(bot: Bot, owner_id: int) -> Router:
                 reply_markup=link_rotate_home_keyboard(),
             )
 
+        channels = [ch for ch in await get_upload_destination_channels() if ch["channel_id"] in selected_ids]
+        if len(channels) != len(selected_ids):
+            await state.clear()
+            return await message.answer("One or more selected destinations are no longer available. Please start again.")
+
+        await state.update_data(lr_button_text=button_text)
+        await state.set_state(LinkRotateFlow.upload_confirm)
+
+        # Show the actual content with a sample invite button and explicit actions.
+        first_channel = channels[0]
+        invite_link = first_channel.get("pending_invite_link") or first_channel["current_invite_link"]
+        preview_markup = kb([
+            [InlineKeyboardButton(text=button_text, url=invite_link)],
+            [btn("Confirm Publish", "lr:publish_confirm"), btn("Cancel", "lr:publish_cancel")],
+        ])
+        try:
+            preview = await bot.copy_message(
+                chat_id=message.chat.id,
+                from_chat_id=data["lr_source_chat"],
+                message_id=data["lr_source_message"],
+                reply_markup=preview_markup,
+            )
+        except Exception:
+            log.exception("Could not create Link Rotate upload preview")
+            await state.clear()
+            return await message.answer("Preview could not be created. Nothing was published. Please start again.")
+
+        await state.update_data(lr_preview_message_id=preview.message_id)
+        channel_names = "\\n".join(f"• {ch['channel_name']}" for ch in channels)
+        await message.answer(
+            "REVIEW BEFORE PUBLISHING\\n\\n"
+            f"Destinations ({len(channels)}):\\n{channel_names}\\n\\n"
+            f"Button label: {button_text}\\n"
+            "Rotation: Every 5 minutes\\n\\n"
+            "Check the preview above. Press Confirm Publish to send the post to every listed destination. "
+            "Press Cancel to discard it. Nothing is published before confirmation."
+        )
+
+    @router.callback_query(F.data == "lr:publish_cancel")
+    async def upload_publish_cancel(call: CallbackQuery, state: FSMContext):
+        if not is_owner(call.from_user.id):
+            return await call.answer("Access denied.", show_alert=True)
+        data = await state.get_data()
+        preview_id = data.get("lr_preview_message_id")
+        if preview_id:
+            try:
+                await bot.delete_message(call.message.chat.id, preview_id)
+            except Exception:
+                pass
+        await state.clear()
+        await call.message.answer(
+            "Upload cancelled. No destination channel received the post.",
+            reply_markup=kb([
+                [btn("Upload Another Post", "lr:upload")],
+                [btn("Back", "lr:home")],
+            ]),
+        )
+        await call.answer("Cancelled.")
+
+    @router.callback_query(F.data == "lr:publish_confirm")
+    async def upload_publish_confirm(call: CallbackQuery, state: FSMContext):
+        if not is_owner(call.from_user.id):
+            return await call.answer("Access denied.", show_alert=True)
+        data = await state.get_data()
+        if not data.get("lr_source_message") or not data.get("lr_selected_channels") or not data.get("lr_button_text"):
+            await state.clear()
+            return await call.answer("Upload session expired. Please prepare the post again.", show_alert=True)
+
+        selected_ids = data["lr_selected_channels"]
+        button_text = data["lr_button_text"]
+        await call.message.edit_reply_markup(reply_markup=None)
+        await call.answer("Publishing confirmed.")
         sent_count = 0
         failed_channels = []
         for channel_id in selected_ids:
             channel = await get_link_rotate_channel(channel_id)
-            if not channel:
+            if not channel or channel.get("source") != "upload":
                 failed_channels.append(str(channel_id))
                 continue
             invite_link = channel.get("pending_invite_link") or channel["current_invite_link"]
@@ -814,14 +886,18 @@ def link_rotate_router(bot: Bot, owner_id: int) -> Router:
                 failed_channels.append(str(channel_id))
 
         await state.clear()
-        result = f"POST PUBLISHED\n\nPublished successfully: {sent_count}"
+        result = (
+            "PUBLISHING COMPLETE\\n\\n"
+            f"Successfully published: {sent_count}/{len(selected_ids)}"
+        )
         if failed_channels:
-            result += f"\nFailed channels: {len(failed_channels)}"
-        result += "\n\nEach published post is now linked to its channel's rotating invite link."
-        await message.answer(
+            result += f"\\nFailed destinations: {len(failed_channels)}"
+        result += "\\n\\nPublished posts are now connected to automatic 5-minute invite-link rotation."
+        await call.message.answer(
             result,
             reply_markup=kb([
                 [btn("Upload Another Post", "lr:upload")],
+                [btn("Manage Upload Channels", "lr:upload_channels")],
                 [btn("Back", "lr:home")],
             ]),
         )
