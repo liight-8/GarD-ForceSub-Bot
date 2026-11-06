@@ -1150,9 +1150,9 @@ async def broadcast_start(callback: CallbackQuery, state: FSMContext):
     await state.set_state(Flow.broadcast_content)
 
     await callback.message.edit_text(
-        "Send the broadcast message now.\n"
-        "Supported: text, photo, video, document or audio. GIF is not supported.\n"
-        "This message will be copied to all registered users.",
+        "NEW BROADCAST — CONTENT\n\n"
+        "Send one message to share with registered users. Supported: text, photo, video, document or audio. GIF is not supported.\n\n"
+        "Next, add optional URL buttons. GarD will show a preview and ask you to confirm before sending anything.",
         reply_markup=back_keyboard("owner_broadcast")
     )
 
@@ -1175,9 +1175,10 @@ async def broadcast_content(message: Message, state: FSMContext):
     await state.set_state(Flow.broadcast_links)
 
     await message.answer(
-        "Optional: send URL buttons, one per line in this format:\n\n"
+        "OPTIONAL URL BUTTONS\n\n"
+        "Add one button per line using this format:\n"
         "Button text | https://example.com\n\n"
-        "Send SKIP if you do not need buttons."
+        "Use HTTPS links only. Maximum 8 buttons. Send SKIP if you do not need buttons. A preview will appear before confirmation."
     )
 
 
