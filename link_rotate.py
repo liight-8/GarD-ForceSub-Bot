@@ -28,6 +28,7 @@ class LinkRotateFlow(StatesGroup):
     add_channel = State()
     upload_content = State()
     upload_button = State()
+    upload_confirm = State()
 
 
 def kb(rows):
@@ -58,8 +59,13 @@ async def init_link_rotate_tables():
                 pending_invite_link TEXT,
                 added_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
                 last_rotated_at TIMESTAMPTZ,
-                next_rotation_at TIMESTAMPTZ NOT NULL DEFAULT (NOW() + INTERVAL '5 minutes')
+                next_rotation_at TIMESTAMPTZ NOT NULL DEFAULT (NOW() + INTERVAL '5 minutes'),
+                source TEXT NOT NULL DEFAULT 'channel' CHECK(source IN ('channel','upload'))
             )
+        """)
+        await conn.execute("""
+            ALTER TABLE gard_link_rotate_channels
+            ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'channel'
         """)
         await conn.execute("""
             CREATE TABLE IF NOT EXISTS gard_link_rotate_posts (
@@ -90,6 +96,19 @@ async def get_link_rotate_channels():
             SELECT channel_id, channel_name, channel_type, current_invite_link,
                    pending_invite_link, added_at, last_rotated_at, next_rotation_at
             FROM gard_link_rotate_channels
+            WHERE source='channel'
+            ORDER BY added_at, channel_id
+        """)
+        return [dict(row) for row in rows]
+
+
+async def get_upload_destination_channels():
+    async with db._pool.acquire() as conn:
+        rows = await conn.fetch("""
+            SELECT channel_id, channel_name, channel_type, current_invite_link,
+                   pending_invite_link, added_at, last_rotated_at, next_rotation_at
+            FROM gard_link_rotate_channels
+            WHERE source='upload'
             ORDER BY added_at, channel_id
         """)
         return [dict(row) for row in rows]
@@ -106,16 +125,16 @@ async def get_link_rotate_channel(channel_id):
         return dict(row) if row else None
 
 
-async def add_link_rotate_channel(channel_id, channel_name, channel_type, invite_link):
+async def add_link_rotate_channel(channel_id, channel_name, channel_type, invite_link, source='channel'):
     async with db._pool.acquire() as conn:
         result = await conn.execute("""
             INSERT INTO gard_link_rotate_channels(
                 channel_id, channel_name, channel_type, current_invite_link,
-                next_rotation_at
+                next_rotation_at, source
             )
-            VALUES($1, $2, $3, $4, NOW() + INTERVAL '5 minutes')
+            VALUES($1, $2, $3, $4, NOW() + INTERVAL '5 minutes', $5)
             ON CONFLICT(channel_id) DO NOTHING
-        """, channel_id, channel_name, channel_type, invite_link)
+        """, channel_id, channel_name, channel_type, invite_link, source)
         return result.endswith("1")
 
 
