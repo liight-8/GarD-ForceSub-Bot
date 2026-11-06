@@ -43,9 +43,13 @@ def request_approval_router(bot: Bot, owner_id: int) -> Router:
     async def show_panel(message):
         await message.edit_text(
             "REQUEST APPROVAL\n\n"
-            "Add a channel. Bot needs admin + Invite Users permission.\n"
-            "Requests from its Join Request link are auto-approved.\n"
-            "Stats: bot-recorded joins and current members.",
+            "Automatically approve join requests for channels managed by this module.\n\n"
+            "SETUP GUIDE\n"
+            "1. Add GarD as an administrator in the channel.\n"
+            "2. Grant Invite Users permission.\n"
+            "3. Add the channel using New Channel.\n"
+            "4. Share the generated Join Request link with users.\n\n"
+            "Use View Channel to inspect the saved link, Stats to compare recorded joins with current membership, or Remove Channel to stop managing it here.",
             reply_markup=request_approval_panel_keyboard()
         )
 
@@ -57,9 +61,9 @@ def request_approval_router(bot: Bot, owner_id: int) -> Router:
         await state.set_state(RequestApprovalFlow.channel_id)
         await call.message.edit_text(
             "NEW CHANNEL\n\n"
-            "Send the Channel ID (example: -1001234567890).\n"
-            "Bot must be admin with Invite Users permission.\n"
-            "A Join Request link will be created automatically.",
+            "Send the numeric Channel ID (example: -1001234567890).\n"
+            "Before continuing, add GarD as an administrator and grant Invite Users permission.\n"
+            "GarD will validate access, create a Join Request link, and approve requests that arrive through that link automatically.",
             reply_markup=keyboard([[button("Back", "ra:back")]])
         )
         await call.answer()
