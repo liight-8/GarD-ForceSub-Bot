@@ -1,0 +1,742 @@
+import asyncio
+import logging
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from aiogram import Bot, F, Router
+from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import State, StatesGroup
+from aiogram.types import (
+    CallbackQuery,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    Message,
+)
+
+import database as db
+
+log = logging.getLogger("gard.link_rotate")
+IST = ZoneInfo("Asia/Kolkata")
+ROTATION_MINUTES = 5
+WORKER_POLL_SECONDS = 5
+RETRY_SECONDS = 30
+ROTATION_LOCKS = {}
+
+
+class LinkRotateFlow(StatesGroup):
+    add_channel = State()
+    upload_content = State()
+    upload_button = State()
+
+
+def kb(rows):
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def btn(text, data):
+    return InlineKeyboardButton(text=text, callback_data=data)
+
+
+def link_rotate_home_keyboard():
+    # Keep this layout intentionally minimal: Channel | Upload Post, then Back.
+    return kb([
+        [btn("Channel", "lr:channels"), btn("Upload Post", "lr:upload")],
+        [btn("Back", "owner_back")],
+    ])
+
+
+async def init_link_rotate_tables():
+    """Create isolated Link Rotate tables using GarD's shared PostgreSQL pool."""
+    async with db._pool.acquire() as conn:
+        await conn.execute("""
+            CREATE TABLE IF NOT EXISTS gard_link_rotate_channels (
+                channel_id BIGINT PRIMARY KEY,
+                channel_name TEXT NOT NULL,
+                channel_type TEXT NOT NULL CHECK(channel_type IN ('public','private')),
+                current_invite_link TEXT NOT NULL,
+                pending_invite_link TEXT,
+                added_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                last_rotated_at TIMESTAMPTZ,
+                next_rotation_at TIMESTAMPTZ NOT NULL DEFAULT (NOW() + INTERVAL '5 minutes')
+            )
+        """)
+        await conn.execute("""
+            CREATE TABLE IF NOT EXISTS gard_link_rotate_posts (
+                post_id BIGSERIAL PRIMARY KEY,
+                channel_id BIGINT NOT NULL
+                    REFERENCES gard_link_rotate_channels(channel_id) ON DELETE CASCADE,
+                message_chat_id BIGINT NOT NULL,
+                message_id BIGINT NOT NULL,
+                button_text TEXT NOT NULL,
+                content_type TEXT NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                UNIQUE(channel_id, message_id)
+            )
+        """)
+        await conn.execute("""
+            CREATE INDEX IF NOT EXISTS gard_link_rotate_due_idx
+            ON gard_link_rotate_channels(next_rotation_at)
+        """)
+        await conn.execute("""
+            CREATE INDEX IF NOT EXISTS gard_link_rotate_posts_channel_idx
+            ON gard_link_rotate_posts(channel_id)
+        """)
+
+
+async def get_link_rotate_channels():
+    async with db._pool.acquire() as conn:
+        rows = await conn.fetch("""
+            SELECT channel_id, channel_name, channel_type, current_invite_link,
+                   pending_invite_link, added_at, last_rotated_at, next_rotation_at
+            FROM gard_link_rotate_channels
+            ORDER BY added_at, channel_id
+        """)
+        return [dict(row) for row in rows]
+
+
+async def get_link_rotate_channel(channel_id):
+    async with db._pool.acquire() as conn:
+        row = await conn.fetchrow("""
+            SELECT channel_id, channel_name, channel_type, current_invite_link,
+                   pending_invite_link, added_at, last_rotated_at, next_rotation_at
+            FROM gard_link_rotate_channels
+            WHERE channel_id=$1
+        """, channel_id)
+        return dict(row) if row else None
+
+
+async def add_link_rotate_channel(channel_id, channel_name, channel_type, invite_link):
+    async with db._pool.acquire() as conn:
+        result = await conn.execute("""
+            INSERT INTO gard_link_rotate_channels(
+                channel_id, channel_name, channel_type, current_invite_link,
+                next_rotation_at
+            )
+            VALUES($1, $2, $3, $4, NOW() + INTERVAL '5 minutes')
+            ON CONFLICT(channel_id) DO NOTHING
+        """, channel_id, channel_name, channel_type, invite_link)
+        return result.endswith("1")
+
+
+async def remove_link_rotate_channel(channel_id):
+    async with db._pool.acquire() as conn:
+        async with conn.transaction():
+            row = await conn.fetchrow("""
+                SELECT channel_id, channel_name, current_invite_link, pending_invite_link
+                FROM gard_link_rotate_channels
+                WHERE channel_id=$1
+                FOR UPDATE
+            """, channel_id)
+            if not row:
+                return None
+            await conn.execute(
+                "DELETE FROM gard_link_rotate_channels WHERE channel_id=$1",
+                channel_id
+            )
+            return dict(row)
+
+
+async def get_link_rotate_posts(channel_id):
+    async with db._pool.acquire() as conn:
+        rows = await conn.fetch("""
+            SELECT post_id, channel_id, message_chat_id, message_id,
+                   button_text, content_type, created_at
+            FROM gard_link_rotate_posts
+            WHERE channel_id=$1
+            ORDER BY created_at DESC, post_id DESC
+        """, channel_id)
+        return [dict(row) for row in rows]
+
+
+async def add_link_rotate_post(channel_id, message_chat_id, message_id, button_text, content_type):
+    async with db._pool.acquire() as conn:
+        return await conn.fetchval("""
+            INSERT INTO gard_link_rotate_posts(
+                channel_id, message_chat_id, message_id, button_text, content_type
+            )
+            VALUES($1, $2, $3, $4, $5)
+            ON CONFLICT(channel_id, message_id) DO UPDATE SET
+                button_text=EXCLUDED.button_text,
+                content_type=EXCLUDED.content_type
+            RETURNING post_id
+        """, channel_id, message_chat_id, message_id, button_text, content_type)
+
+
+async def delete_link_rotate_post(post_id):
+    async with db._pool.acquire() as conn:
+        await conn.execute(
+            "DELETE FROM gard_link_rotate_posts WHERE post_id=$1",
+            post_id
+        )
+
+
+async def set_pending_link(channel_id, invite_link):
+    async with db._pool.acquire() as conn:
+        await conn.execute("""
+            UPDATE gard_link_rotate_channels
+            SET pending_invite_link=$2
+            WHERE channel_id=$1
+        """, channel_id, invite_link)
+
+
+async def schedule_link_rotate_retry(channel_id):
+    async with db._pool.acquire() as conn:
+        await conn.execute("""
+            UPDATE gard_link_rotate_channels
+            SET next_rotation_at=NOW() + ($2 * INTERVAL '1 second')
+            WHERE channel_id=$1
+        """, channel_id, RETRY_SECONDS)
+
+
+async def commit_link_rotation(channel_id):
+    async with db._pool.acquire() as conn:
+        await conn.execute("""
+            UPDATE gard_link_rotate_channels
+            SET current_invite_link=pending_invite_link,
+                pending_invite_link=NULL,
+                last_rotated_at=NOW(),
+                next_rotation_at=NOW() + ($2 * INTERVAL '1 minute')
+            WHERE channel_id=$1 AND pending_invite_link IS NOT NULL
+        """, channel_id, ROTATION_MINUTES)
+
+
+async def due_link_rotate_channels():
+    async with db._pool.acquire() as conn:
+        rows = await conn.fetch("""
+            SELECT channel_id
+            FROM gard_link_rotate_channels
+            WHERE next_rotation_at <= NOW()
+            ORDER BY next_rotation_at, channel_id
+            LIMIT 25
+        """)
+        return [row["channel_id"] for row in rows]
+
+
+def invite_keyboard(button_text, invite_link):
+    return kb([[InlineKeyboardButton(text=button_text, url=invite_link)]])
+
+
+def _already_revoked_error(exc):
+    value = str(exc).lower()
+    return any(term in value for term in (
+        "invite_hash_invalid",
+        "invite_hash_expired",
+        "invite link is not valid",
+        "invite link has expired",
+        "already revoked",
+    ))
+
+
+def _missing_post_error(exc):
+    value = str(exc).lower()
+    return any(term in value for term in (
+        "message to edit not found",
+        "message can't be edited",
+        "message_id_invalid",
+        "message not found",
+    ))
+
+
+async def rotate_channel_now(bot: Bot, channel_id: int):
+    """Rotate one channel safely; keep the old link valid until posts are synced."""
+    lock = ROTATION_LOCKS.setdefault(channel_id, asyncio.Lock())
+    async with lock:
+        channel = await get_link_rotate_channel(channel_id)
+        if not channel:
+            return False, "Channel is no longer configured."
+
+        pending = channel.get("pending_invite_link")
+        if not pending:
+            try:
+                created = await bot.create_chat_invite_link(
+                    chat_id=channel_id,
+                    name="GarD Link Rotate",
+                )
+                pending = created.invite_link
+                await set_pending_link(channel_id, pending)
+            except Exception as exc:
+                log.exception("Could not create a new invite link for channel %s", channel_id)
+                await schedule_link_rotate_retry(channel_id)
+                return False, f"Could not create a new invite link: {exc}"
+
+        posts = await get_link_rotate_posts(channel_id)
+        failed = False
+
+        for post in posts:
+            try:
+                await bot.edit_message_reply_markup(
+                    chat_id=post["message_chat_id"],
+                    message_id=post["message_id"],
+                    reply_markup=invite_keyboard(post["button_text"], pending),
+                )
+            except TelegramBadRequest as exc:
+                if "message is not modified" in str(exc).lower():
+                    continue
+                if _missing_post_error(exc):
+                    # A deleted or no-longer-editable Telegram post should not block
+                    # rotation for every other post in this channel.
+                    await delete_link_rotate_post(post["post_id"])
+                    log.info("Removed stale Link Rotate post record %s", post["post_id"])
+                    continue
+                failed = True
+                log.warning("Could not update Link Rotate post %s: %s", post["post_id"], exc)
+            except TelegramForbiddenError as exc:
+                failed = True
+                log.warning("Permission error updating Link Rotate post %s: %s", post["post_id"], exc)
+            except Exception:
+                failed = True
+                log.exception("Unexpected error updating Link Rotate post %s", post["post_id"])
+
+        if failed:
+            # The old link stays active while failed post updates are retried.
+            await schedule_link_rotate_retry(channel_id)
+            return False, "Some posts could not be updated. The old link remains active; retry scheduled."
+
+        old_link = channel.get("current_invite_link")
+        if old_link and old_link != pending:
+            try:
+                await bot.revoke_chat_invite_link(
+                    chat_id=channel_id,
+                    invite_link=old_link,
+                )
+            except TelegramBadRequest as exc:
+                if not _already_revoked_error(exc):
+                    log.warning("Could not revoke previous invite link for channel %s: %s", channel_id, exc)
+                    await schedule_link_rotate_retry(channel_id)
+                    return False, "Posts were updated, but the previous link could not be revoked. Retry scheduled."
+            except Exception:
+                log.exception("Could not revoke previous invite link for channel %s", channel_id)
+                await schedule_link_rotate_retry(channel_id)
+                return False, "Posts were updated, but revoking the previous link failed. Retry scheduled."
+
+        await commit_link_rotation(channel_id)
+        log.info("Rotated invite link for channel %s", channel_id)
+        return True, "Invite link rotated and mapped posts updated."
+
+
+def _fmt_time(value):
+    if not value:
+        return "Not yet"
+    return value.astimezone(IST).strftime("%d %b %Y, %I:%M %p IST")
+
+
+def link_rotate_router(bot: Bot, owner_id: int) -> Router:
+    router = Router(name="gard-link-rotate")
+
+    def is_owner(user_id):
+        return user_id == owner_id
+
+    async def show_home(target):
+        await target.edit_text(
+            "LINK ROTATE\n\n"
+            "Manage channels and publish posts with rotating invite-link buttons.\n"
+            "Each channel gets a new invite link every 5 minutes.\n\n"
+            "Instructions:\n"
+            "1. Add your channel in Channel.\n"
+            "2. Make the bot an administrator with invite and posting permissions.\n"
+            "3. Upload a text, photo, or video post.\n"
+            "4. Choose the button name and destination channels.\n"
+            "5. The bot updates each post button automatically.",
+            reply_markup=link_rotate_home_keyboard(),
+        )
+
+    async def show_channels(target):
+        channels = await get_link_rotate_channels()
+        rows = [
+            [btn(ch["channel_name"][:32], f"lr:channel:{ch['channel_id']}")]
+            for ch in channels
+        ]
+        rows.append([btn("Add Channel", "lr:add")])
+        rows.append([btn("Back", "lr:home")])
+        text = "CHANNELS\n\nSelect a channel to view its settings or remove it."
+        if not channels:
+            text = (
+                "CHANNELS\n\nNo channels added yet.\n\n"
+                "Select Add Channel to connect your first public or private channel."
+            )
+        await target.edit_text(text, reply_markup=kb(rows))
+
+    async def show_channel(target, channel_id):
+        channel = await get_link_rotate_channel(channel_id)
+        if not channel:
+            await target.edit_text(
+                "Channel not found.",
+                reply_markup=kb([[btn("Back", "lr:channels")]]),
+            )
+            return
+        posts = await get_link_rotate_posts(channel_id)
+        text = (
+            f"CHANNEL: {channel['channel_name']}\n"
+            f"Type: {channel['channel_type'].title()}\n"
+            f"Rotation: Every {ROTATION_MINUTES} minutes\n"
+            f"Posts linked: {len(posts)}\n"
+            f"Last rotation: {_fmt_time(channel['last_rotated_at'])}\n"
+            f"Next rotation: {_fmt_time(channel['next_rotation_at'])}\n\n"
+            f"Current invite link:\n{channel['current_invite_link']}"
+        )
+        if channel.get("pending_invite_link"):
+            text += "\n\nA link update is pending. The old link remains valid until all posts are synchronized."
+        await target.edit_text(
+            text,
+            reply_markup=kb([
+                [btn("Rotate Now", f"lr:rotate:{channel_id}")],
+                [btn("Remove Channel", f"lr:remove_confirm:{channel_id}")],
+                [btn("Back", "lr:channels")],
+            ]),
+            disable_web_page_preview=True,
+        )
+
+    async def show_upload_selection(target, selected_ids):
+        channels = await get_link_rotate_channels()
+        selected = set(selected_ids or [])
+        rows = []
+        for channel in channels:
+            mark = "✓ " if channel["channel_id"] in selected else ""
+            rows.append([
+                btn(
+                    f"{mark}{channel['channel_name']}"[:32],
+                    f"lr:select:{channel['channel_id']}",
+                )
+            ])
+        rows.append([btn("Continue", "lr:upload_continue")])
+        rows.append([btn("Back", "lr:home")])
+        await target.edit_text(
+            "UPLOAD POST\n\n"
+            "Select one or more destination channels.\n"
+            "Tap a channel to select or deselect it, then press Continue.",
+            reply_markup=kb(rows),
+        )
+
+    @router.callback_query(F.data == "lr:home")
+    async def home(call: CallbackQuery, state: FSMContext):
+        if not is_owner(call.from_user.id):
+            return await call.answer("Access denied.", show_alert=True)
+        await state.clear()
+        await show_home(call.message)
+        await call.answer()
+
+    @router.callback_query(F.data == "lr:channels")
+    async def channels(call: CallbackQuery, state: FSMContext):
+        if not is_owner(call.from_user.id):
+            return await call.answer("Access denied.", show_alert=True)
+        await state.clear()
+        await show_channels(call.message)
+        await call.answer()
+
+    @router.callback_query(F.data == "lr:add")
+    async def add_channel_start(call: CallbackQuery, state: FSMContext):
+        if not is_owner(call.from_user.id):
+            return await call.answer("Access denied.", show_alert=True)
+        await state.clear()
+        await state.set_state(LinkRotateFlow.add_channel)
+        await call.message.edit_text(
+            "ADD CHANNEL\n\n"
+            "Send the public channel username (for example, @mychannel) "
+            "or the private channel ID (for example, -1001234567890).\n\n"
+            "The bot must already be an administrator with permission to invite users and post messages.",
+            reply_markup=kb([[btn("Back", "lr:channels")]]),
+        )
+        await call.answer()
+
+    @router.message(LinkRotateFlow.add_channel)
+    async def add_channel_save(message: Message, state: FSMContext):
+        if not is_owner(message.from_user.id):
+            return
+        raw = (message.text or "").strip()
+        if not raw:
+            return await message.answer("Send a channel username or numeric channel ID.")
+        try:
+            chat_ref = int(raw) if raw.lstrip("-").isdigit() else raw
+            channel = await bot.get_chat(chat_ref)
+            if channel.type != "channel":
+                return await message.answer("This is not a Telegram channel. Send a channel username or channel ID.")
+            member = await bot.get_chat_member(channel.id, bot.id)
+            if member.status not in ("administrator", "creator"):
+                return await message.answer("Please make the bot an administrator in this channel first.")
+            if member.status != "creator" and not getattr(member, "can_invite_users", False):
+                return await message.answer("The bot needs the Invite Users permission to rotate invite links.")
+            if member.status != "creator" and not getattr(member, "can_post_messages", False):
+                return await message.answer("The bot needs the Post Messages permission to publish channel posts.")
+            if await get_link_rotate_channel(channel.id):
+                await state.clear()
+                return await message.answer(
+                    "This channel is already added.",
+                    reply_markup=kb([[btn("Back to Channels", "lr:channels")]]),
+                )
+            invite = await bot.create_chat_invite_link(
+                chat_id=channel.id,
+                name="GarD Link Rotate",
+            )
+            channel_type = "public" if channel.username else "private"
+            added = await add_link_rotate_channel(
+                channel.id,
+                channel.title or str(channel.id),
+                channel_type,
+                invite.invite_link,
+            )
+            if not added:
+                try:
+                    await bot.revoke_chat_invite_link(
+                        chat_id=channel.id,
+                        invite_link=invite.invite_link,
+                    )
+                except Exception:
+                    log.warning("Could not revoke duplicate invite link for channel %s", channel.id)
+                return await message.answer(
+                    "This channel is already added.",
+                    reply_markup=kb([[btn("Back to Channels", "lr:channels")]]),
+                )
+        except Exception as exc:
+            log.exception("Could not add Link Rotate channel")
+            return await message.answer(
+                "Could not add this channel. Check the channel ID and bot administrator permissions, then try again."
+            )
+
+        await state.clear()
+        await message.answer(
+            f"Channel added successfully.\n\n"
+            f"Name: {channel.title or channel.id}\n"
+            f"Type: {channel_type.title()}\n"
+            f"First invite link created.\n"
+            f"Automatic rotation starts in {ROTATION_MINUTES} minutes.",
+            reply_markup=kb([[btn("Back to Channels", "lr:channels")]]),
+        )
+
+    @router.callback_query(F.data.startswith("lr:channel:"))
+    async def channel_detail(call: CallbackQuery, state: FSMContext):
+        if not is_owner(call.from_user.id):
+            return await call.answer("Access denied.", show_alert=True)
+        await state.clear()
+        try:
+            channel_id = int(call.data.split(":", 2)[2])
+        except (ValueError, IndexError):
+            return await call.answer("Invalid channel.", show_alert=True)
+        await show_channel(call.message, channel_id)
+        await call.answer()
+
+    @router.callback_query(F.data.startswith("lr:rotate:"))
+    async def rotate_now(call: CallbackQuery):
+        if not is_owner(call.from_user.id):
+            return await call.answer("Access denied.", show_alert=True)
+        try:
+            channel_id = int(call.data.split(":", 2)[2])
+        except (ValueError, IndexError):
+            return await call.answer("Invalid channel.", show_alert=True)
+        ok, result = await rotate_channel_now(bot, channel_id)
+        await show_channel(call.message, channel_id)
+        if not ok:
+            log.warning("Manual Link Rotate did not complete for %s: %s", channel_id, result)
+        await call.answer(result, show_alert=not ok)
+
+    @router.callback_query(F.data.startswith("lr:remove_confirm:"))
+    async def remove_confirm(call: CallbackQuery):
+        if not is_owner(call.from_user.id):
+            return await call.answer("Access denied.", show_alert=True)
+        try:
+            channel_id = int(call.data.split(":", 2)[2])
+        except (ValueError, IndexError):
+            return await call.answer("Invalid channel.", show_alert=True)
+        channel = await get_link_rotate_channel(channel_id)
+        if not channel:
+            return await call.answer("Channel not found.", show_alert=True)
+        posts = await get_link_rotate_posts(channel_id)
+        await call.message.edit_text(
+            f"REMOVE CHANNEL?\n\n"
+            f"{channel['channel_name']}\n\n"
+            f"This stops rotation and removes the channel from Link Rotate. "
+            f"The {len(posts)} Telegram post(s) will remain in the channel, but their managed invite buttons will no longer work after the invite link is revoked.\n\n"
+            "Do you want to continue?",
+            reply_markup=kb([
+                [btn("Confirm Remove", f"lr:remove_yes:{channel_id}"), btn("Cancel", f"lr:channel:{channel_id}")],
+            ]),
+        )
+        await call.answer()
+
+    @router.callback_query(F.data.startswith("lr:remove_yes:"))
+    async def remove_yes(call: CallbackQuery):
+        if not is_owner(call.from_user.id):
+            return await call.answer("Access denied.", show_alert=True)
+        try:
+            channel_id = int(call.data.split(":", 2)[2])
+        except (ValueError, IndexError):
+            return await call.answer("Invalid channel.", show_alert=True)
+        channel = await get_link_rotate_channel(channel_id)
+        if not channel:
+            return await call.answer("Channel not found.", show_alert=True)
+        revoke_failed = False
+        for invite_link in (channel.get("pending_invite_link"), channel.get("current_invite_link")):
+            if not invite_link:
+                continue
+            try:
+                await bot.revoke_chat_invite_link(chat_id=channel_id, invite_link=invite_link)
+            except TelegramBadRequest as exc:
+                if not _already_revoked_error(exc):
+                    revoke_failed = True
+                    log.warning("Could not revoke invite link while removing channel %s: %s", channel_id, exc)
+            except Exception:
+                revoke_failed = True
+                log.exception("Could not revoke invite link while removing channel %s", channel_id)
+        await remove_link_rotate_channel(channel_id)
+        await show_channels(call.message)
+        await call.answer(
+            "Channel removed." if not revoke_failed else "Channel removed; one or more invite links could not be revoked.",
+            show_alert=revoke_failed,
+        )
+
+    @router.callback_query(F.data == "lr:upload")
+    async def upload_start(call: CallbackQuery, state: FSMContext):
+        if not is_owner(call.from_user.id):
+            return await call.answer("Access denied.", show_alert=True)
+        await state.clear()
+        channels_list = await get_link_rotate_channels()
+        if not channels_list:
+            await call.message.edit_text(
+                "UPLOAD POST\n\nAdd at least one channel before uploading a post.",
+                reply_markup=kb([
+                    [btn("Channel", "lr:channels")],
+                    [btn("Back", "lr:home")],
+                ]),
+            )
+        else:
+            await state.update_data(lr_selected_channels=[])
+            await show_upload_selection(call.message, [])
+        await call.answer()
+
+    @router.callback_query(F.data.startswith("lr:select:"))
+    async def upload_select_channel(call: CallbackQuery, state: FSMContext):
+        if not is_owner(call.from_user.id):
+            return await call.answer("Access denied.", show_alert=True)
+        try:
+            channel_id = int(call.data.split(":", 2)[2])
+        except (ValueError, IndexError):
+            return await call.answer("Invalid channel.", show_alert=True)
+        if not await get_link_rotate_channel(channel_id):
+            return await call.answer("This channel is no longer available.", show_alert=True)
+        data = await state.get_data()
+        selected = set(data.get("lr_selected_channels", []))
+        if channel_id in selected:
+            selected.remove(channel_id)
+        else:
+            selected.add(channel_id)
+        selected_ids = sorted(selected)
+        await state.update_data(lr_selected_channels=selected_ids)
+        await show_upload_selection(call.message, selected_ids)
+        await call.answer("Selection updated.")
+
+    @router.callback_query(F.data == "lr:upload_continue")
+    async def upload_continue(call: CallbackQuery, state: FSMContext):
+        if not is_owner(call.from_user.id):
+            return await call.answer("Access denied.", show_alert=True)
+        data = await state.get_data()
+        selected = data.get("lr_selected_channels", [])
+        if not selected:
+            return await call.answer("Select at least one channel.", show_alert=True)
+        await state.set_state(LinkRotateFlow.upload_content)
+        await call.message.edit_text(
+            "UPLOAD POST — CONTENT\n\n"
+            "Send one message containing text, a photo, or a video.\n"
+            "The bot will copy it to every selected channel.\n\n"
+            "After sending the content, you will choose the inline button name.",
+            reply_markup=kb([[btn("Cancel", "lr:home")]]),
+        )
+        await call.answer()
+
+    @router.message(LinkRotateFlow.upload_content)
+    async def upload_content(message: Message, state: FSMContext):
+        if not is_owner(message.from_user.id):
+            return
+        if message.content_type not in ("text", "photo", "video"):
+            return await message.answer("Unsupported content. Send one text message, photo, or video.")
+        await state.update_data(
+            lr_source_chat=message.chat.id,
+            lr_source_message=message.message_id,
+            lr_content_type=message.content_type,
+        )
+        await state.set_state(LinkRotateFlow.upload_button)
+        await message.answer(
+            "INLINE BUTTON\n\n"
+            "Send the button name that users will see, for example: JOIN NOW.\n"
+            "The button will open the current invite link and update automatically every 5 minutes."
+        )
+
+    @router.message(LinkRotateFlow.upload_button)
+    async def upload_button(message: Message, state: FSMContext):
+        if not is_owner(message.from_user.id):
+            return
+        button_text = (message.text or "").strip()
+        if not button_text:
+            return await message.answer("Send a text label for the inline button.")
+        if len(button_text) > 64:
+            return await message.answer("Button name must be 64 characters or fewer.")
+        data = await state.get_data()
+        selected_ids = data.get("lr_selected_channels", [])
+        if not selected_ids or not data.get("lr_source_message"):
+            await state.clear()
+            return await message.answer(
+                "Upload session expired. Start again from Link Rotate → Upload Post.",
+                reply_markup=link_rotate_home_keyboard(),
+            )
+
+        sent_count = 0
+        failed_channels = []
+        for channel_id in selected_ids:
+            channel = await get_link_rotate_channel(channel_id)
+            if not channel:
+                failed_channels.append(str(channel_id))
+                continue
+            invite_link = channel.get("pending_invite_link") or channel["current_invite_link"]
+            try:
+                sent = await bot.copy_message(
+                    chat_id=channel_id,
+                    from_chat_id=data["lr_source_chat"],
+                    message_id=data["lr_source_message"],
+                    reply_markup=invite_keyboard(button_text, invite_link),
+                )
+                await add_link_rotate_post(
+                    channel_id,
+                    channel_id,
+                    sent.message_id,
+                    button_text,
+                    data["lr_content_type"],
+                )
+                sent_count += 1
+            except Exception:
+                log.exception("Could not publish Link Rotate post to channel %s", channel_id)
+                failed_channels.append(str(channel_id))
+
+        await state.clear()
+        result = f"POST PUBLISHED\n\nPublished successfully: {sent_count}"
+        if failed_channels:
+            result += f"\nFailed channels: {len(failed_channels)}"
+        result += "\n\nEach published post is now linked to its channel's rotating invite link."
+        await message.answer(
+            result,
+            reply_markup=kb([
+                [btn("Upload Another Post", "lr:upload")],
+                [btn("Back", "lr:home")],
+            ]),
+        )
+
+    return router
+
+
+async def link_rotate_worker(bot: Bot):
+    """Background worker that keeps each configured channel on a 5-minute cycle."""
+    while True:
+        try:
+            channel_ids = await due_link_rotate_channels()
+            for channel_id in channel_ids:
+                try:
+                    await rotate_channel_now(bot, channel_id)
+                    await asyncio.sleep(0.15)
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    log.exception("Link Rotate worker failed for channel %s", channel_id)
+                    await schedule_link_rotate_retry(channel_id)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("Link Rotate worker error")
+        await asyncio.sleep(WORKER_POLL_SECONDS)

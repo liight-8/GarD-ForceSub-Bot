@@ -15,6 +15,9 @@ GarD is a Telegram bot built with Python, aiogram 3 and Supabase PostgreSQL.
 - Broadcast URL buttons
 - User statistics
 - PostgreSQL persistent storage
+- Public and private channel invite-link rotation every 5 minutes
+- Multiple Link Rotate channels and independently managed posts
+- Automatic inline invite-button updates after each rotation
 - HTTP health endpoint for Render
 
 ## Requirements
