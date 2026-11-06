@@ -477,11 +477,12 @@ def link_rotate_router(bot: Bot, owner_id: int) -> Router:
                 return await message.answer("The bot needs the Invite Users permission to rotate invite links.")
             if member.status != "creator" and not getattr(member, "can_post_messages", False):
                 return await message.answer("The bot needs the Post Messages permission to publish channel posts.")
+            add_source = (await state.get_data()).get("lr_add_source", "channel")
             if await get_link_rotate_channel(channel.id):
                 await state.clear()
                 return await message.answer(
-                    "This channel is already added.",
-                    reply_markup=kb([[btn("Back to Channels", "lr:channels")]]),
+                    "This channel is already registered in the other channel manager. Each channel can belong to only one list.",
+                    reply_markup=kb([[btn("Back", "lr:upload_channels" if add_source == "upload" else "lr:channels")]]),
                 )
             invite = await bot.create_chat_invite_link(
                 chat_id=channel.id,
@@ -493,6 +494,7 @@ def link_rotate_router(bot: Bot, owner_id: int) -> Router:
                 channel.title or str(channel.id),
                 channel_type,
                 invite.invite_link,
+                source=add_source,
             )
             if not added:
                 try:
@@ -519,7 +521,7 @@ def link_rotate_router(bot: Bot, owner_id: int) -> Router:
             f"Type: {channel_type.title()}\n"
             f"First invite link created.\n"
             f"Automatic rotation starts in {ROTATION_MINUTES} minutes.",
-            reply_markup=kb([[btn("Back to Channels", "lr:channels")]]),
+            reply_markup=kb([[btn("Back to Channels", "lr:upload_channels" if add_source == "upload" else "lr:channels")]]),
         )
 
     @router.callback_query(F.data.startswith("lr:channel:"))
