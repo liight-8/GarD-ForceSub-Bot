@@ -136,6 +136,26 @@ def request_approval_router(bot: Bot, owner_id: int) -> Router:
         saved = await db.get_request_approval_channel(channel_id)
         if not saved:
             return await call.answer("Channel is no longer configured.", show_alert=True)
+        await call.message.edit_text(
+            f"REMOVE CHANNEL?\\n\\nAre you sure you want to remove {saved['channel_name']}?",
+            reply_markup=keyboard([
+                [button("Confirm Remove", f"ra:remove_confirm:{channel_id}"),
+                 button("Cancel", "ra:remove")]
+            ])
+        )
+        await call.answer()
+
+    @router.callback_query(F.data.startswith("ra:remove_confirm:"))
+    async def remove_one_confirm(call: CallbackQuery):
+        if not is_owner(call.from_user.id):
+            return await call.answer("Access denied.", show_alert=True)
+        try:
+            channel_id = int(call.data.rsplit(":", 1)[1])
+        except ValueError:
+            return await call.answer("Invalid channel.", show_alert=True)
+        saved = await db.get_request_approval_channel(channel_id)
+        if not saved:
+            return await call.answer("Channel is no longer configured.", show_alert=True)
         try:
             await bot.revoke_chat_invite_link(chat_id=channel_id, invite_link=saved["invite_link"])
         except TelegramBadRequest as exc:
@@ -148,7 +168,7 @@ def request_approval_router(bot: Bot, owner_id: int) -> Router:
         rows = [[button(ch["channel_name"][:45], f"ra:remove:{ch['channel_id']}")] for ch in channels]
         rows.append([button("Back", "ra:back")])
         await call.message.edit_text(
-            "REMOVE CHANNEL\n\nChannel removed." + ("\nSelect another channel:" if channels else "\nNo channels remain."),
+            "REMOVE CHANNEL\\n\\nChannel removed." + ("\\nSelect another channel:" if channels else "\\nNo channels remain."),
             reply_markup=keyboard(rows)
         )
 
