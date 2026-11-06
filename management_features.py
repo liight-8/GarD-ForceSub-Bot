@@ -218,7 +218,9 @@ def feature_router(bot: Bot, owner_id: int) -> Router:
         await state.clear()
         await state.set_state(FeatureFlow.schedule_content)
         await call.message.edit_text(
-            "Send the scheduled post now. Supported: text, photo, video, document or audio. GIF is not supported.",
+            "SCHEDULED BROADCAST — CONTENT\n\n"
+            "Send one message to use as the scheduled broadcast. Supported: text, photo, video, document or audio. GIF is not supported.\n\n"
+            "Next, add optional URL buttons and choose a future delivery date and time in IST.",
             reply_markup=back_keyboard("owner_broadcast")
         )
         await call.answer()
@@ -232,8 +234,9 @@ def feature_router(bot: Bot, owner_id: int) -> Router:
         await state.update_data(source_chat=message.chat.id, source_message=message.message_id)
         await state.set_state(FeatureFlow.schedule_links)
         await message.answer(
-            "Optional URL buttons: one per line as Button Name | https://example.com\n"
-            "Maximum 8 buttons. Send SKIP for no buttons.",
+            "OPTIONAL URL BUTTONS\n\n"
+            "Add one button per line using: Button Name | https://example.com\n\n"
+            "Use HTTPS links only. Maximum 8 buttons. Send SKIP if no buttons are needed.",
             reply_markup=back_keyboard("owner_broadcast")
         )
 
@@ -256,8 +259,11 @@ def feature_router(bot: Bot, owner_id: int) -> Router:
         await state.update_data(links=links)
         await state.set_state(FeatureFlow.schedule_time)
         await message.answer(
-            "Send schedule date and time in India time (IST):\n"
-            "YYYY-MM-DD HH:MM\nExample: 2026-11-06 18:30",
+            "SCHEDULE DATE & TIME\n\n"
+            "Enter the future delivery time in India Standard Time (IST).\n"
+            "Format: YYYY-MM-DD HH:MM\n"
+            "Example: 2026-11-10 18:30\n\n"
+            "Use a 24-hour clock. The scheduled post will be sent to registered users at this time.",
             reply_markup=back_keyboard("owner_broadcast")
         )
 
