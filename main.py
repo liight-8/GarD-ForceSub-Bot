@@ -764,14 +764,34 @@ async def remove_select(callback: CallbackQuery):
     except (ValueError, IndexError):
         return await callback.answer("Invalid channel", show_alert=True)
 
-    await db.remove_force_channel(channel_id)
+    channels = await db.get_force_channels()
+    selected = next((ch for ch in channels if ch["channel_id"] == channel_id), None)
+    if not selected:
+        return await callback.answer("Channel is no longer configured.", show_alert=True)
 
     await callback.message.edit_text(
-        "Channel removed.",
-        reply_markup=force_sub_keyboard()
+        f"REMOVE CHANNEL?\\n\\nAre you sure you want to remove {selected['channel_name']}?",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="Confirm Remove", callback_data=f"remove_confirm:{channel_id}"),
+             InlineKeyboardButton(text="Cancel", callback_data="force_remove")]
+        ])
     )
-
     await callback.answer()
+
+
+@dp.callback_query(F.data.startswith("remove_confirm:"))
+async def remove_confirm(callback: CallbackQuery):
+    if not is_owner(callback.from_user.id):
+        return await callback.answer("Access denied", show_alert=True)
+
+    try:
+        channel_id = int(callback.data.split(":")[1])
+    except (ValueError, IndexError):
+        return await callback.answer("Invalid channel", show_alert=True)
+
+    await db.remove_force_channel(channel_id)
+    await callback.message.edit_text("Channel removed.", reply_markup=force_sub_keyboard())
+    await callback.answer("Channel removed.")
 
 
 # MAIN CHANNEL
@@ -892,15 +912,37 @@ async def main_remove(callback: CallbackQuery):
     if not is_owner(callback.from_user.id):
         return await callback.answer("Access denied", show_alert=True)
 
-    await revoke_saved_main_invites()
-    await db.remove_main_channel_link()
+    channel_id = await db.get_main_channel_id()
+    if not channel_id:
+        return await callback.answer("No Main Channel is configured.", show_alert=True)
 
     await callback.message.edit_text(
-        "Main channel link removed.",
-        reply_markup=main_channel_keyboard()
+        f"REMOVE MAIN CHANNEL?\\n\\nAre you sure you want to remove channel {channel_id}?",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="Confirm Remove", callback_data="main_channel_remove_yes"),
+             InlineKeyboardButton(text="Cancel", callback_data="main_channel_remove_cancel")]
+        ])
     )
-
     await callback.answer()
+
+
+@dp.callback_query(F.data == "main_channel_remove_cancel")
+async def main_remove_cancel(callback: CallbackQuery):
+    if not is_owner(callback.from_user.id):
+        return await callback.answer("Access denied", show_alert=True)
+    await callback.message.edit_text("Main Channel settings", reply_markup=main_channel_keyboard())
+    await callback.answer("Cancelled.")
+
+
+@dp.callback_query(F.data == "main_channel_remove_yes")
+async def main_remove_yes(callback: CallbackQuery):
+    if not is_owner(callback.from_user.id):
+        return await callback.answer("Access denied", show_alert=True)
+
+    await revoke_saved_main_invites()
+    await db.remove_main_channel_link()
+    await callback.message.edit_text("Main channel link removed.", reply_markup=main_channel_keyboard())
+    await callback.answer("Main channel removed.")
 
 
 @dp.chat_member()
