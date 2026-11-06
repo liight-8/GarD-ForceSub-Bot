@@ -349,14 +349,11 @@ def link_rotate_router(bot: Bot, owner_id: int) -> Router:
     async def show_home(target):
         await target.edit_text(
             "LINK ROTATE\n\n"
-            "Manage channels and publish posts with rotating invite-link buttons.\n"
-            "Each channel gets a new invite link every 5 minutes.\n\n"
-            "Instructions:\n"
-            "1. Add your channel in Channel.\n"
-            "2. Make the bot an administrator with invite and posting permissions.\n"
-            "3. Upload a text, photo, or video post.\n"
-            "4. Choose the button name and destination channels.\n"
-            "5. The bot updates each post button automatically.",
+            "Automatically refresh Telegram invite buttons on your published posts.\n"
+            "Each configured destination receives a fresh invite link every 5 minutes.\n\n"
+            "CHANNEL\nManage rotation channels here: add, view, remove, or rotate a link manually.\n\n"
+            "UPLOAD POST\nMaintain a separate destination list, prepare a post, review its preview, and confirm before publishing.\n\n"
+            "SETUP REQUIREMENTS\nThe bot must be an administrator with Post Messages and Invite Users permissions. Keep the bot running for automatic updates.",
             reply_markup=link_rotate_home_keyboard(),
         )
 
@@ -374,6 +371,7 @@ def link_rotate_router(bot: Bot, owner_id: int) -> Router:
                 "CHANNELS\n\nNo channels added yet.\n\n"
                 "Select Add Channel to connect your first public or private channel."
             )
+        text += "\n\nSETUP GUIDE\n1. Select Add Channel.\n2. Send @channelname for a public channel or its numeric ID for a private channel.\n3. Give the bot Post Messages and Invite Users permissions.\n4. Open a channel to view its status or remove it."
         await target.edit_text(text, reply_markup=kb(rows))
 
     async def show_channel(target, channel_id):
@@ -407,7 +405,7 @@ def link_rotate_router(bot: Bot, owner_id: int) -> Router:
         )
 
     async def show_upload_selection(target, selected_ids):
-        channels = await get_link_rotate_channels()
+        channels = await get_upload_destination_channels()
         selected = set(selected_ids or [])
         rows = []
         for channel in channels:
@@ -418,12 +416,14 @@ def link_rotate_router(bot: Bot, owner_id: int) -> Router:
                     f"lr:select:{channel['channel_id']}",
                 )
             ])
+        rows.append([btn("Add Channel", "lr:upload_channels")])
         rows.append([btn("Continue", "lr:upload_continue")])
         rows.append([btn("Back", "lr:home")])
         await target.edit_text(
-            "UPLOAD POST\n\n"
-            "Select one or more destination channels.\n"
-            "Tap a channel to select or deselect it, then press Continue.",
+            "UPLOAD POST — DESTINATIONS\n\n"
+            "Choose where this post should be published.\n"
+            "Tap a channel to select or deselect it. You can choose more than one destination.\n\n"
+            "Press Continue when ready. The post will not be published until you review the preview and confirm.",
             reply_markup=kb(rows),
         )
 
@@ -608,12 +608,12 @@ def link_rotate_router(bot: Bot, owner_id: int) -> Router:
         if not is_owner(call.from_user.id):
             return await call.answer("Access denied.", show_alert=True)
         await state.clear()
-        channels_list = await get_link_rotate_channels()
+        channels_list = await get_upload_destination_channels()
         if not channels_list:
             await call.message.edit_text(
-                "UPLOAD POST\n\nAdd at least one channel before uploading a post.",
+                "UPLOAD POST — DESTINATION CHANNELS\n\nNo upload destinations have been added yet. This list is separate from the Channel section.\n\nSelect Add Channel to create your upload destination list. The Channel section and its settings will remain unchanged.",
                 reply_markup=kb([
-                    [btn("Channel", "lr:channels")],
+                    [btn("Add Channel", "lr:upload_channels")],
                     [btn("Back", "lr:home")],
                 ]),
             )
@@ -630,8 +630,8 @@ def link_rotate_router(bot: Bot, owner_id: int) -> Router:
             channel_id = int(call.data.split(":", 2)[2])
         except (ValueError, IndexError):
             return await call.answer("Invalid channel.", show_alert=True)
-        if not await get_link_rotate_channel(channel_id):
-            return await call.answer("This channel is no longer available.", show_alert=True)
+        if not any(ch["channel_id"] == channel_id for ch in await get_upload_destination_channels()):
+            return await call.answer("This channel is no longer in Upload Post destinations.", show_alert=True)
         data = await state.get_data()
         selected = set(data.get("lr_selected_channels", []))
         if channel_id in selected:
@@ -655,8 +655,8 @@ def link_rotate_router(bot: Bot, owner_id: int) -> Router:
         await call.message.edit_text(
             "UPLOAD POST — CONTENT\n\n"
             "Send one message containing text, a photo, or a video.\n"
-            "The bot will copy it to every selected channel.\n\n"
-            "After sending the content, you will choose the inline button name.",
+            "The bot will prepare it for every selected destination.\n\n"
+            "Next, enter the inline button label. You will receive a preview and must confirm before anything is published.",
             reply_markup=kb([[btn("Cancel", "lr:home")]]),
         )
         await call.answer()
@@ -674,9 +674,9 @@ def link_rotate_router(bot: Bot, owner_id: int) -> Router:
         )
         await state.set_state(LinkRotateFlow.upload_button)
         await message.answer(
-            "INLINE BUTTON\n\n"
-            "Send the button name that users will see, for example: JOIN NOW.\n"
-            "The button will open the current invite link and update automatically every 5 minutes."
+            "INLINE BUTTON LABEL\n\n"
+            "Enter the text users will see on the invite button.\nExample: JOIN CHANNEL\nMaximum 64 characters.\n\n"
+            "Next, GarD will show you a preview. Nothing is published until you confirm."
         )
 
     @router.message(LinkRotateFlow.upload_button)
