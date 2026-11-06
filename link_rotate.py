@@ -448,7 +448,7 @@ def link_rotate_router(bot: Bot, owner_id: int) -> Router:
                     f"lr:select:{channel['channel_id']}",
                 )
             ])
-        rows.append([btn("Add Channel", "lr:upload_channels")])
+        rows.append([btn("Add Channel", "lr:upload_add"), btn("Manage Channels", "lr:upload_channels")])
         rows.append([btn("Continue", "lr:upload_continue")])
         rows.append([btn("Back", "lr:home")])
         await target.edit_text(
