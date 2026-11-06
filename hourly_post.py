@@ -63,7 +63,7 @@ def hourly_post_router(bot: Bot, owner_id: int) -> Router:
             [btn("Back", "hp:channels")]
         ]))
 
-    @router.callback_query(F.data == "owner_hourly_post")
+    @router.callback_query(F.data == "hp:home")
     async def home(call: CallbackQuery, state: FSMContext):
         if not is_owner(call.from_user.id):
             return await call.answer("Access denied", show_alert=True)
