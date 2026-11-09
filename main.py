@@ -469,7 +469,7 @@ async def owner_menu(callback: CallbackQuery, state: FSMContext):
 
     elif key == "owner_stats":
         text = (
-            "USER MANAGEMENT\n\n"
+            "STATISTICS\n\n"
             "Review your registered audience and monitor growth.\n\n"
             "FEATURES\n\n"
             "• OVERVIEW — Total, active, blocked and recently registered users.\n"
@@ -478,6 +478,31 @@ async def owner_menu(callback: CallbackQuery, state: FSMContext):
             "• ACTIVITY — Review active and blocked account totals."
         )
         markup = stats_keyboard()
+
+    elif key in {
+        "owner_manage_bots",
+        "owner_customers",
+        "owner_bot_limits",
+        "owner_channels",
+        "owner_activity_logs",
+        "owner_security",
+        "owner_feature_manager",
+    }:
+        titles = {
+            "owner_manage_bots": "MANAGE BOTS",
+            "owner_customers": "CUSTOMERS",
+            "owner_bot_limits": "BOT LIMITS",
+            "owner_channels": "CONNECTED CHANNELS",
+            "owner_activity_logs": "ACTIVITY LOGS",
+            "owner_security": "SECURITY",
+            "owner_feature_manager": "FEATURE MANAGER",
+        }
+        text = (
+            f"{titles[key]}\n\n"
+            "This section is reserved for the Master Bot upgrade. "
+            "Its functionality will be added in a later implementation step."
+        )
+        markup = back_keyboard("owner_back")
 
     else:
         await callback.answer()
