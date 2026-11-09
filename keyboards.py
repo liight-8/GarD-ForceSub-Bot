@@ -14,11 +14,7 @@ def owner_main_keyboard():
         [b("Strict Entry", "owner_strict"), b("Link Rotate", "owner_link_rotate")],
         [b("Hourly Post", "hp:home"), b("Request Approval", "owner_join_request")],
         [b("Broadcast", "owner_broadcast")],
-        [b("Statistics", "owner_stats")],
-        [b("Manage Bots", "owner_manage_bots"), b("Customers", "owner_customers")],
-        [b("Bot Limits", "owner_bot_limits"), b("Channels", "owner_channels")],
-        [b("Activity Logs", "owner_activity_logs"), b("Security", "owner_security")],
-        [b("Feature Manager", "owner_feature_manager")],
+        [b("User Stats", "owner_stats")],
     ])
 
 
