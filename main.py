@@ -368,7 +368,7 @@ async def owner_menu(callback: CallbackQuery, state: FSMContext):
 
     if key == "owner_back":
         text = "OWNER PANEL"
-        markup = owner_main_keyboard()
+        markup = await child_owner_keyboard() if db.current_tenant_id() is not None else owner_main_keyboard()
 
     elif key == "owner_strict":
         text = (
