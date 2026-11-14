@@ -687,7 +687,12 @@ async def _sync_channel_history():
 
 async def _show_channel_detail(target, history_id):
     async with db.acquire() as c:
-        row = await c.fetchrow("SELECT * FROM master_channel_history WHERE id=$1", history_id)
+        row = await c.fetchrow("""
+            SELECT h.*,b.status AS bot_status
+            FROM master_channel_history h
+            LEFT JOIN master_child_bots b ON b.bot_id=h.bot_id
+            WHERE h.id=$1
+        """, history_id)
     if not row:
         return await target.edit_text("Channel record not found.", reply_markup=kb([[btn("Back", "master:channels")]]))
     status = "Connected" if row["disconnected_at"] is None else "Disconnected"
@@ -700,7 +705,8 @@ async def _show_channel_detail(target, history_id):
         f"Child Bot: @{row['bot_username']}",
         f"Owner Telegram ID: {row['owner_id']}",
         f"Connected Since: {connected}",
-        f"Status: {status}",
+        f"Channel Configuration: {status}",
+        f"Child Bot Status: {row['bot_status'] or 'Deleted'}",
     ]
     if row["channel_link"]:
         lines.extend(["", "Channel Link:", row["channel_link"]])
@@ -1320,6 +1326,7 @@ def master_router(owner_id, dispatcher, master_bot):
             bot_id = int(key[2])
             await stop_child_runtime(bot_id, mark_inactive=False)
             async with db.acquire() as c:
+                await c.execute("UPDATE master_channel_history SET disconnected_at=COALESCE(disconnected_at,NOW()) WHERE bot_id=$1", bot_id)
                 await c.execute("DELETE FROM master_child_bots WHERE bot_id=$1", bot_id)
                 await c.execute(f'DROP SCHEMA IF EXISTS "tenant_{bot_id}" CASCADE')
             await _log(call.from_user.id, "child_bot_deleted", {"bot_id": bot_id})
