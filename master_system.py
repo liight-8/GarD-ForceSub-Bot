@@ -506,6 +506,13 @@ async def _bot_channels(bot_id, owner_id, child_bot):
                         names.append(f"{row['channel_name']} ({row['channel_id']}) — {feature}" + (f"\n{row['channel_link']}" if row.get("channel_link") else ""))
                 except Exception:
                     pass
+            try:
+                main_id = await db.get_main_channel_id()
+                main_link = await db.get_main_channel_link()
+                if main_id and not any(f"({main_id})" in item and "Strict Entry" in item for item in names):
+                    names.append(f"Main Channel ({main_id}) — Strict Entry" + (f"\n{main_link}" if main_link else ""))
+            except Exception:
+                pass
     return names
 
 async def _show_bot_list(target, page=0):
@@ -641,6 +648,17 @@ async def _bot_channel_records(bot_id, owner_id, child_bot=None):
                         "feature": "Link Rotate", "feature_key": "",
                         "channel_id": row["channel_id"], "channel_name": row["channel_name"],
                         "channel_link": row["current_invite_link"], "added_at": row["added_at"],
+                    })
+            except Exception:
+                pass
+            try:
+                main_id = await db.get_main_channel_id()
+                main_link = await db.get_main_channel_link()
+                if main_id and not any(x["feature"] == "Strict Entry" and x["feature_key"] == "main" and int(x["channel_id"]) == int(main_id) for x in channels):
+                    channels.append({
+                        "feature": "Strict Entry", "feature_key": "main",
+                        "channel_id": main_id, "channel_name": "Main Channel",
+                        "channel_link": main_link, "added_at": None,
                     })
             except Exception:
                 pass
