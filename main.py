@@ -1199,6 +1199,8 @@ async def broadcast_start(callback: CallbackQuery, state: FSMContext):
 async def broadcast_content(message: Message, state: FSMContext):
     if not is_owner(message.from_user.id):
         return
+    if db.current_tenant_id() is not None:
+        return await callback.answer("Broadcast is reserved for the Main Owner.", show_alert=True)
 
     if message.content_type not in ("text", "photo", "video", "document", "audio"):
         return await message.answer("Unsupported content. Send text, photo, video, document or audio. GIF is not supported.")
