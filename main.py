@@ -1181,6 +1181,8 @@ async def instructions_view(callback: CallbackQuery):
 async def broadcast_start(callback: CallbackQuery, state: FSMContext):
     if not is_owner(callback.from_user.id):
         return await callback.answer("Access denied", show_alert=True)
+    if db.current_tenant_id() is not None:
+        return await callback.answer("Broadcast is reserved for the Main Owner.", show_alert=True)
 
     await state.clear()
     await state.set_state(Flow.broadcast_content)
@@ -1273,6 +1275,8 @@ async def broadcast_links(message: Message, state: FSMContext):
 async def broadcast_cancel(callback: CallbackQuery, state: FSMContext):
     if not is_owner(callback.from_user.id):
         return await callback.answer("Access denied", show_alert=True)
+    if db.current_tenant_id() is not None:
+        return await callback.answer("Broadcast is reserved for the Main Owner.", show_alert=True)
 
     await state.clear()
 
@@ -1288,6 +1292,8 @@ async def broadcast_cancel(callback: CallbackQuery, state: FSMContext):
 async def broadcast_confirm(callback: CallbackQuery, state: FSMContext):
     if not is_owner(callback.from_user.id):
         return await callback.answer("Access denied", show_alert=True)
+    if db.current_tenant_id() is not None:
+        return await callback.answer("Broadcast is reserved for the Main Owner.", show_alert=True)
 
     data = await state.get_data()
 
