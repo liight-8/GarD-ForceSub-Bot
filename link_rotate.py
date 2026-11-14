@@ -49,7 +49,7 @@ def link_rotate_home_keyboard():
 
 async def init_link_rotate_tables():
     """Create isolated Link Rotate tables using GarD's shared PostgreSQL pool."""
-    async with db._pool.acquire() as conn:
+    async with db.acquire() as conn:
         await conn.execute("""
             CREATE TABLE IF NOT EXISTS gard_link_rotate_channels (
                 channel_id BIGINT PRIMARY KEY,
@@ -104,7 +104,7 @@ async def init_link_rotate_tables():
 
 
 async def get_link_rotate_channels():
-    async with db._pool.acquire() as conn:
+    async with db.acquire() as conn:
         rows = await conn.fetch("""
             SELECT channel_id, channel_name, channel_type, current_invite_link,
                    pending_invite_link, added_at, last_rotated_at, next_rotation_at
@@ -116,7 +116,7 @@ async def get_link_rotate_channels():
 
 
 async def get_upload_destination_channels():
-    async with db._pool.acquire() as conn:
+    async with db.acquire() as conn:
         rows = await conn.fetch("""
             SELECT c.channel_id, c.channel_name, c.channel_type, c.current_invite_link,
                    c.pending_invite_link, c.added_at, c.last_rotated_at, c.next_rotation_at,
@@ -129,7 +129,7 @@ async def get_upload_destination_channels():
 
 
 async def add_upload_destination(channel_id):
-    async with db._pool.acquire() as conn:
+    async with db.acquire() as conn:
         result = await conn.execute("""
             INSERT INTO gard_link_rotate_upload_destinations(channel_id)
             VALUES($1) ON CONFLICT(channel_id) DO NOTHING
@@ -138,7 +138,7 @@ async def add_upload_destination(channel_id):
 
 
 async def remove_upload_destination(channel_id):
-    async with db._pool.acquire() as conn:
+    async with db.acquire() as conn:
         result = await conn.fetchrow("""
             DELETE FROM gard_link_rotate_upload_destinations
             WHERE channel_id=$1
@@ -147,7 +147,7 @@ async def remove_upload_destination(channel_id):
         return dict(result) if result else None
 
 async def get_link_rotate_channel(channel_id):
-    async with db._pool.acquire() as conn:
+    async with db.acquire() as conn:
         row = await conn.fetchrow("""
             SELECT channel_id, channel_name, channel_type, current_invite_link,
                    pending_invite_link, added_at, last_rotated_at, next_rotation_at, source
@@ -158,7 +158,7 @@ async def get_link_rotate_channel(channel_id):
 
 
 async def add_link_rotate_channel(channel_id, channel_name, channel_type, invite_link, source='channel'):
-    async with db._pool.acquire() as conn:
+    async with db.acquire() as conn:
         result = await conn.execute("""
             INSERT INTO gard_link_rotate_channels(
                 channel_id, channel_name, channel_type, current_invite_link,
@@ -171,7 +171,7 @@ async def add_link_rotate_channel(channel_id, channel_name, channel_type, invite
 
 
 async def remove_link_rotate_channel(channel_id):
-    async with db._pool.acquire() as conn:
+    async with db.acquire() as conn:
         async with conn.transaction():
             row = await conn.fetchrow("""
                 SELECT channel_id, channel_name, current_invite_link, pending_invite_link
@@ -189,7 +189,7 @@ async def remove_link_rotate_channel(channel_id):
 
 
 async def get_link_rotate_posts(channel_id):
-    async with db._pool.acquire() as conn:
+    async with db.acquire() as conn:
         rows = await conn.fetch("""
             SELECT post_id, channel_id, message_chat_id, message_id,
                    button_text, content_type, created_at
@@ -201,7 +201,7 @@ async def get_link_rotate_posts(channel_id):
 
 
 async def add_link_rotate_post(channel_id, message_chat_id, message_id, button_text, content_type):
-    async with db._pool.acquire() as conn:
+    async with db.acquire() as conn:
         return await conn.fetchval("""
             INSERT INTO gard_link_rotate_posts(
                 channel_id, message_chat_id, message_id, button_text, content_type
@@ -215,7 +215,7 @@ async def add_link_rotate_post(channel_id, message_chat_id, message_id, button_t
 
 
 async def delete_link_rotate_post(post_id):
-    async with db._pool.acquire() as conn:
+    async with db.acquire() as conn:
         await conn.execute(
             "DELETE FROM gard_link_rotate_posts WHERE post_id=$1",
             post_id
@@ -223,7 +223,7 @@ async def delete_link_rotate_post(post_id):
 
 
 async def set_pending_link(channel_id, invite_link):
-    async with db._pool.acquire() as conn:
+    async with db.acquire() as conn:
         await conn.execute("""
             UPDATE gard_link_rotate_channels
             SET pending_invite_link=$2
@@ -232,7 +232,7 @@ async def set_pending_link(channel_id, invite_link):
 
 
 async def schedule_link_rotate_retry(channel_id):
-    async with db._pool.acquire() as conn:
+    async with db.acquire() as conn:
         await conn.execute("""
             UPDATE gard_link_rotate_channels
             SET next_rotation_at=NOW() + ($2 * INTERVAL '1 second')
@@ -241,7 +241,7 @@ async def schedule_link_rotate_retry(channel_id):
 
 
 async def commit_link_rotation(channel_id):
-    async with db._pool.acquire() as conn:
+    async with db.acquire() as conn:
         await conn.execute("""
             UPDATE gard_link_rotate_channels
             SET current_invite_link=pending_invite_link,
@@ -253,7 +253,7 @@ async def commit_link_rotation(channel_id):
 
 
 async def due_link_rotate_channels():
-    async with db._pool.acquire() as conn:
+    async with db.acquire() as conn:
         rows = await conn.fetch("""
             SELECT channel_id
             FROM gard_link_rotate_channels
@@ -300,7 +300,7 @@ async def rotate_channel_now(bot: Bot, channel_id: int):
         pending = channel.get("pending_invite_link")
         if not pending:
             try:
-                created = await bot.create_chat_invite_link(
+                created = await db.current_bot(bot).create_chat_invite_link(
                     chat_id=channel_id,
                     name="GarD Link Rotate",
                 )
@@ -316,7 +316,7 @@ async def rotate_channel_now(bot: Bot, channel_id: int):
 
         for post in posts:
             try:
-                await bot.edit_message_reply_markup(
+                await db.current_bot(bot).edit_message_reply_markup(
                     chat_id=post["message_chat_id"],
                     message_id=post["message_id"],
                     reply_markup=invite_keyboard(post["button_text"], pending),
@@ -347,7 +347,7 @@ async def rotate_channel_now(bot: Bot, channel_id: int):
         old_link = channel.get("current_invite_link")
         if old_link and old_link != pending:
             try:
-                await bot.revoke_chat_invite_link(
+                await db.current_bot(bot).revoke_chat_invite_link(
                     chat_id=channel_id,
                     invite_link=old_link,
                 )
@@ -376,7 +376,7 @@ def link_rotate_router(bot: Bot, owner_id: int) -> Router:
     router = Router(name="gard-link-rotate")
 
     def is_owner(user_id):
-        return user_id == owner_id
+        return (user_id == owner_id or user_id == db.current_owner_id()) and (db.current_tenant_id() is None or db.is_feature_published('link_rotate'))
 
     async def show_home(target):
         await target.edit_text(
@@ -507,10 +507,10 @@ def link_rotate_router(bot: Bot, owner_id: int) -> Router:
             return await message.answer("Send a channel username or numeric channel ID.")
         try:
             chat_ref = int(raw) if raw.lstrip("-").isdigit() else raw
-            channel = await bot.get_chat(chat_ref)
+            channel = await db.current_bot(bot).get_chat(chat_ref)
             if channel.type != "channel":
                 return await message.answer("This is not a Telegram channel. Send a channel username or channel ID.")
-            member = await bot.get_chat_member(channel.id, bot.id)
+            member = await db.current_bot(bot).get_chat_member(channel.id, db.current_bot(bot).id)
             if member.status not in ("administrator", "creator"):
                 return await message.answer("Please make the bot an administrator in this channel first.")
             if member.status != "creator" and not getattr(member, "can_invite_users", False):
@@ -532,7 +532,7 @@ def link_rotate_router(bot: Bot, owner_id: int) -> Router:
                             reply_markup=kb([[btn("Back", "lr:upload_channels")]]),
                         )
                 else:
-                    invite = await bot.create_chat_invite_link(
+                    invite = await db.current_bot(bot).create_chat_invite_link(
                         chat_id=channel.id,
                         name="GarD Upload Post",
                     )
@@ -545,7 +545,7 @@ def link_rotate_router(bot: Bot, owner_id: int) -> Router:
                     )
                     if not created:
                         with suppress(Exception):
-                            await bot.revoke_chat_invite_link(chat_id=channel.id, invite_link=invite.invite_link)
+                            await db.current_bot(bot).revoke_chat_invite_link(chat_id=channel.id, invite_link=invite.invite_link)
                         return await message.answer("Could not register this destination. Please try again.")
                     await add_upload_destination(channel.id)
             else:
@@ -555,7 +555,7 @@ def link_rotate_router(bot: Bot, owner_id: int) -> Router:
                         "This channel is already added.",
                         reply_markup=kb([[btn("Back to Channels", "lr:channels")]]),
                     )
-                invite = await bot.create_chat_invite_link(
+                invite = await db.current_bot(bot).create_chat_invite_link(
                     chat_id=channel.id,
                     name="GarD Link Rotate",
                 )
@@ -568,7 +568,7 @@ def link_rotate_router(bot: Bot, owner_id: int) -> Router:
                 )
                 if not added:
                     with suppress(Exception):
-                        await bot.revoke_chat_invite_link(chat_id=channel.id, invite_link=invite.invite_link)
+                        await db.current_bot(bot).revoke_chat_invite_link(chat_id=channel.id, invite_link=invite.invite_link)
                     return await message.answer(
                         "This channel is already added.",
                         reply_markup=kb([[btn("Back to Channels", "lr:channels")]]),
@@ -654,7 +654,7 @@ def link_rotate_router(bot: Bot, owner_id: int) -> Router:
             if not invite_link:
                 continue
             try:
-                await bot.revoke_chat_invite_link(chat_id=channel_id, invite_link=invite_link)
+                await db.current_bot(bot).revoke_chat_invite_link(chat_id=channel_id, invite_link=invite_link)
             except TelegramBadRequest as exc:
                 if not _already_revoked_error(exc):
                     revoke_failed = True
@@ -758,7 +758,7 @@ def link_rotate_router(bot: Bot, owner_id: int) -> Router:
             for invite_link in (channel.get("pending_invite_link"), channel.get("current_invite_link")):
                 if invite_link:
                     try:
-                        await bot.revoke_chat_invite_link(chat_id=channel_id, invite_link=invite_link)
+                        await db.current_bot(bot).revoke_chat_invite_link(chat_id=channel_id, invite_link=invite_link)
                     except TelegramBadRequest as exc:
                         if not _already_revoked_error(exc):
                             log.warning("Could not revoke upload destination link for %s: %s", channel_id, exc)
@@ -878,7 +878,7 @@ def link_rotate_router(bot: Bot, owner_id: int) -> Router:
             [btn("Confirm Publish", "lr:publish_confirm"), btn("Cancel", "lr:publish_cancel")],
         ])
         try:
-            preview = await bot.copy_message(
+            preview = await db.current_bot(bot).copy_message(
                 chat_id=message.chat.id,
                 from_chat_id=data["lr_source_chat"],
                 message_id=data["lr_source_message"],
@@ -908,7 +908,7 @@ def link_rotate_router(bot: Bot, owner_id: int) -> Router:
         preview_id = data.get("lr_preview_message_id")
         if preview_id:
             try:
-                await bot.delete_message(call.message.chat.id, preview_id)
+                await db.current_bot(bot).delete_message(call.message.chat.id, preview_id)
             except Exception:
                 pass
         await state.clear()
@@ -949,7 +949,7 @@ def link_rotate_router(bot: Bot, owner_id: int) -> Router:
                 continue
             invite_link = channel.get("pending_invite_link") or channel["current_invite_link"]
             try:
-                sent = await bot.copy_message(
+                sent = await db.current_bot(bot).copy_message(
                     chat_id=channel_id,
                     from_chat_id=data["lr_source_chat"],
                     message_id=data["lr_source_message"],
@@ -990,6 +990,9 @@ def link_rotate_router(bot: Bot, owner_id: int) -> Router:
 async def link_rotate_worker(bot: Bot):
     """Background worker that keeps each configured channel on a 5-minute cycle."""
     while True:
+        if db.current_tenant_id() is not None and not db.is_feature_published("link_rotate"):
+            await asyncio.sleep(5)
+            continue
         try:
             channel_ids = await due_link_rotate_channels()
             for channel_id in channel_ids:

@@ -19,8 +19,12 @@ from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.exceptions import TelegramForbiddenError, TelegramBadRequest
 
 import database as db
+from master_system import (
+    master_router, master_start, child_owner_keyboard,
+    init_master_system, master_broadcast_worker, stop_all_child_bots
+)
 
-from management_features import feature_router, scheduled_broadcast_worker
+from management_features import feature_router
 from request_approval import request_approval_router, process_request_approval_join
 from hourly_post import hourly_post_router, hourly_post_worker
 from link_rotate import (
@@ -88,13 +92,20 @@ class Flow(StatesGroup):
     broadcast_confirm = State()
 
 
-def is_owner(user_id):
-    return user_id == OWNER_ID
+def is_owner(user_id, feature="strict_entry"):
+    allowed = user_id == OWNER_ID or user_id == db.current_owner_id()
+    if not allowed:
+        return False
+    if db.current_tenant_id() is None:
+        return True
+    if feature == "master_only":
+        return False
+    return feature is None or db.is_feature_published(feature)
 
 
 async def safe_edit(chat_id, message_id, text, markup=None):
     try:
-        await bot.edit_message_text(
+        await db.current_bot(bot).edit_message_text(
             text=text,
             chat_id=chat_id,
             message_id=message_id,
@@ -115,7 +126,7 @@ async def remove_main_button_after_five_minutes(user_id, chat_id, message_id, ma
     """Keep the Main Channel button on the thank-you post for five minutes."""
     await asyncio.sleep(300)
     try:
-        await bot.edit_message_reply_markup(
+        await db.current_bot(bot).edit_message_reply_markup(
             chat_id=chat_id,
             message_id=message_id,
             reply_markup=None
@@ -130,11 +141,11 @@ async def remove_main_button_after_five_minutes(user_id, chat_id, message_id, ma
     # Channel. If they left during the five-minute window, keep it available
     # for the refreshed verification page.
     try:
-        member = await bot.get_chat_member(main_channel_id, user_id)
+        member = await db.current_bot(bot).get_chat_member(main_channel_id, user_id)
         if member_is_present(member):
             if invite_link:
                 with suppress(Exception):
-                    await bot.revoke_chat_invite_link(
+                    await db.current_bot(bot).revoke_chat_invite_link(
                         chat_id=main_channel_id,
                         invite_link=invite_link
                     )
@@ -153,7 +164,7 @@ async def user_meets_force_conditions(user_id):
         if channel_id in saved:
             continue
         try:
-            member = await bot.get_chat_member(channel_id, user_id)
+            member = await db.current_bot(bot).get_chat_member(channel_id, user_id)
             if member_is_present(member):
                 continue
         except Exception as exc:
@@ -172,7 +183,7 @@ async def approve_pending_main_request(user_id):
     if not await user_meets_force_conditions(user_id):
         return False
     try:
-        await bot.approve_chat_join_request(chat_id=main_channel_id, user_id=user_id)
+        await db.current_bot(bot).approve_chat_join_request(chat_id=main_channel_id, user_id=user_id)
         await db.delete_main_request(user_id)
         log.info("Main Channel request approved for user %s", user_id)
         return True
@@ -193,6 +204,8 @@ def member_is_present(member):
 
 
 async def render_user_post(user_id):
+    if db.current_tenant_id() is not None and not db.is_feature_published("strict_entry"):
+        return
     channels = await db.get_force_channels()
     main_channel_id = await db.get_main_channel_id()
     target = await db.get_user_message(user_id)
@@ -211,7 +224,7 @@ async def render_user_post(user_id):
         done = channel_id in received
         if not done:
             try:
-                member = await bot.get_chat_member(channel_id, user_id)
+                member = await db.current_bot(bot).get_chat_member(channel_id, user_id)
                 done = member_is_present(member)
             except Exception as exc:
                 log.warning("Membership check failed for user %s in %s: %s", user_id, channel_id, exc)
@@ -239,7 +252,7 @@ async def render_user_post(user_id):
     # If the user is already in the Main Channel, show the configured ending text.
     if all_force_done and main_channel_id:
         try:
-            main_member = await bot.get_chat_member(main_channel_id, user_id)
+            main_member = await db.current_bot(bot).get_chat_member(main_channel_id, user_id)
             if member_is_present(main_member):
                 await safe_edit(target[0], target[1], await db.get_ending_text(), None)
                 return
@@ -253,13 +266,13 @@ async def render_user_post(user_id):
         # Keep the existing Main Channel join-request invite flow.
         if invite and invite_mode == "direct":
             with suppress(Exception):
-                await bot.revoke_chat_invite_link(chat_id=main_channel_id, invite_link=invite)
+                await db.current_bot(bot).revoke_chat_invite_link(chat_id=main_channel_id, invite_link=invite)
             await db.delete_user_main_invite(user_id)
             invite = None
 
         if not invite:
             try:
-                created = await bot.create_chat_invite_link(
+                created = await db.current_bot(bot).create_chat_invite_link(
                     chat_id=main_channel_id,
                     creates_join_request=True,
                     name=f"GarD-{user_id}"
@@ -287,15 +300,29 @@ async def render_user_post(user_id):
 async def start_handler(message: Message, state: FSMContext):
     await state.clear()
     user = message.from_user
-    await db.save_user(user.id, user.username, user.first_name)
+    await db.save_user(user.id, user.username, user.first_name, started=True)
 
     if is_owner(user.id):
-        # Reuse the saved owner panel message where possible.
+        if db.current_tenant_id() is not None:
+            markup = await child_owner_keyboard()
+            target = await db.get_user_message(user.id)
+            if target and await safe_edit(target[0], target[1], "OWNER PANEL", markup):
+                return
+            post = await message.answer("OWNER PANEL", reply_markup=markup)
+            await db.save_user_message(user.id, post.chat.id, post.message_id)
+            return
         target = await db.get_user_message(user.id)
         if target and await safe_edit(target[0], target[1], "OWNER PANEL", owner_main_keyboard()):
             return
         post = await message.answer("OWNER PANEL", reply_markup=owner_main_keyboard())
         await db.save_user_message(user.id, post.chat.id, post.message_id)
+        return
+
+    if db.current_tenant_id() is None:
+        await master_start(message, state)
+        return
+    if not db.is_feature_published("strict_entry"):
+        await message.answer("Welcome! You are now registered with this bot.")
         return
 
     # Each /start creates a fresh copy of the same single verification page
@@ -318,9 +345,12 @@ async def join_request_handler(request: ChatJoinRequest):
     await db.save_user(user.id, user.username, user.first_name)
 
     # Request Approval is handled separately before the existing channel workflows.
-    if await process_request_approval_join(bot, request):
-        return
+    if db.current_tenant_id() is None or db.is_feature_published("request_approval"):
+        if await process_request_approval_join(db.current_bot(bot), request):
+            return
 
+    if db.current_tenant_id() is not None and not db.is_feature_published("strict_entry"):
+        return
     channels = await db.get_force_channels()
     if any(ch["channel_id"] == channel_id for ch in channels):
         await db.save_user_request(user.id, channel_id)
@@ -343,17 +373,30 @@ async def join_request_handler(request: ChatJoinRequest):
 
 @dp.callback_query(F.data.startswith("owner_"))
 async def owner_menu(callback: CallbackQuery, state: FSMContext):
-    if not is_owner(callback.from_user.id):
+    key = callback.data
+    feature_map = {
+        "owner_back": None,
+        "owner_strict": "strict_entry",
+        "owner_force": "strict_entry",
+        "owner_main_channel": "strict_entry",
+        "owner_decline": "strict_entry",
+        "owner_ending_text": "strict_entry",
+        "owner_instructions": "strict_entry",
+        "owner_link_rotate": "link_rotate",
+        "owner_join_request": "request_approval",
+        "owner_stats": "statistics",
+        "owner_broadcast": "master_only",
+    }
+    if not is_owner(callback.from_user.id, feature_map.get(key, "strict_entry")):
         await callback.answer("Access denied.", show_alert=True)
         return
 
-    key = callback.data
 
     await state.clear()
 
     if key == "owner_back":
         text = "OWNER PANEL"
-        markup = owner_main_keyboard()
+        markup = await child_owner_keyboard() if db.current_tenant_id() is not None else owner_main_keyboard()
 
     elif key == "owner_strict":
         text = (
@@ -448,16 +491,8 @@ async def owner_menu(callback: CallbackQuery, state: FSMContext):
         markup = back_keyboard("owner_back")
 
     elif key == "owner_broadcast":
-        text = (
-            "BROADCAST\n\n"
-            "Send messages to registered users and review delivery activity.\n\n"
-            "FEATURES\n\n"
-            "• NEW BROADCAST — Prepare content, add optional URL buttons, review the preview, and confirm delivery.\n"
-            "• SCHEDULED POST — Set content and a future delivery time in India Standard Time (IST).\n"
-            "• POST HISTORY — Review previous delivery reports.\n"
-            "• BROADCAST STATS — View overall delivery totals."
-        )
-        markup = broadcast_keyboard()
+        text = "Broadcast management has moved to the Master Owner Dashboard. Use /Bot."
+        markup = back_keyboard("owner_back")
 
     elif key == "owner_instructions":
         text = (
@@ -573,7 +608,7 @@ async def decline_confirm(callback: CallbackQuery, state: FSMContext):
         await state.clear()
         return await callback.answer("Request record not found. Start again.", show_alert=True)
     try:
-        await bot.decline_chat_join_request(chat_id=channel_id, user_id=user_id)
+        await db.current_bot(bot).decline_chat_join_request(chat_id=channel_id, user_id=user_id)
     except TelegramBadRequest as exc:
         message = str(exc).lower()
         if not any(term in message for term in ("not found", "not pending", "already declined", "already participant")):
@@ -630,11 +665,11 @@ async def get_channel_id(message: Message, state: FSMContext):
     try:
         channel_id = int((message.text or "").strip())
 
-        chat = await bot.get_chat(channel_id)
+        chat = await db.current_bot(bot).get_chat(channel_id)
 
-        member = await bot.get_chat_member(
+        member = await db.current_bot(bot).get_chat_member(
             channel_id,
-            bot.id
+            db.current_bot(bot).id
         )
 
     except Exception:
@@ -867,7 +902,7 @@ async def revoke_saved_main_invites(strict=True, legacy_only=False):
     failures = []
     for item in saved:
         try:
-            await bot.revoke_chat_invite_link(
+            await db.current_bot(bot).revoke_chat_invite_link(
                 chat_id=item["channel_id"],
                 invite_link=item["invite_link"]
             )
@@ -928,8 +963,8 @@ async def main_link(message: Message, state: FSMContext):
         return await message.answer("Optional invite link must start with https://t.me/.")
 
     try:
-        chat = await bot.get_chat(channel_id)
-        member = await bot.get_chat_member(channel_id, bot.id)
+        chat = await db.current_bot(bot).get_chat(channel_id)
+        member = await db.current_bot(bot).get_chat_member(channel_id, db.current_bot(bot).id)
     except Exception:
         return await message.answer("Main Channel is not accessible. Check its ID and add the bot as administrator.")
 
@@ -1012,6 +1047,8 @@ async def main_remove_yes(callback: CallbackQuery):
 
 @dp.chat_member()
 async def chat_member_handler(update):
+    if db.current_tenant_id() is not None and not db.is_feature_published("strict_entry"):
+        return
     user_id = update.new_chat_member.user.id
     channel_id = update.chat.id
     new_member = update.new_chat_member
@@ -1037,7 +1074,7 @@ async def chat_member_handler(update):
                     )
             else:
                 with suppress(Exception):
-                    await bot.send_message(
+                    await db.current_bot(bot).send_message(
                         user_id,
                         thank_you,
                         reply_markup=main_join_keyboard(saved_invite) if saved_invite else None
@@ -1154,183 +1191,27 @@ async def instructions_view(callback: CallbackQuery):
 async def broadcast_start(callback: CallbackQuery, state: FSMContext):
     if not is_owner(callback.from_user.id):
         return await callback.answer("Access denied", show_alert=True)
-
     await state.clear()
-    await state.set_state(Flow.broadcast_content)
-
     await callback.message.edit_text(
-        "NEW BROADCAST — CONTENT\n\n"
-        "Send one message to share with registered users. Supported: text, photo, video, document or audio. GIF is not supported.\n\n"
-        "Next, add optional URL buttons. GarD will show a preview and ask you to confirm before sending anything.",
-        reply_markup=back_keyboard("owner_broadcast")
+        "Broadcast has moved to the Master Owner Dashboard. Use /Bot.",
+        reply_markup=back_keyboard("owner_back")
     )
-
     await callback.answer()
 
 
 @dp.message(Flow.broadcast_content)
-async def broadcast_content(message: Message, state: FSMContext):
-    if not is_owner(message.from_user.id):
-        return
-
-    if message.content_type not in ("text", "photo", "video", "document", "audio"):
-        return await message.answer("Unsupported content. Send text, photo, video, document or audio. GIF is not supported.")
-
-    await state.update_data(
-        source_chat=message.chat.id,
-        source_message=message.message_id
-    )
-
-    await state.set_state(Flow.broadcast_links)
-
-    await message.answer(
-        "OPTIONAL URL BUTTONS\n\n"
-        "Add one button per line using this format:\n"
-        "Button text | https://example.com\n\n"
-        "Use HTTPS links only. Maximum 8 buttons. Send SKIP if you do not need buttons. A preview will appear before confirmation."
-    )
-
-
 @dp.message(Flow.broadcast_links)
-async def broadcast_links(message: Message, state: FSMContext):
-    if not is_owner(message.from_user.id):
-        return
-
-    raw = (message.text or "").strip()
-    links = []
-
-    if raw.upper() != "SKIP":
-        for line in raw.splitlines():
-            if "|" not in line:
-                return await message.answer(
-                    "Invalid format. Use: Button text | https://example.com"
-                )
-
-            label, url = [
-                part.strip()
-                for part in line.split("|", 1)
-            ]
-
-            if not label or not url.startswith("https://"):
-                return await message.answer(
-                    "Each line needs button text and a valid HTTPS URL."
-                )
-
-            links.append((label[:60], url))
-
-        if len(links) > 8:
-            return await message.answer(
-                "Maximum 8 URL buttons."
-            )
-
-    data = await state.get_data()
-
-    await state.update_data(links=links)
-    await state.set_state(Flow.broadcast_confirm)
-
-    await bot.copy_message(
-        message.chat.id,
-        data["source_chat"],
-        data["source_message"]
-    )
-
-    await message.answer(
-        "Broadcast preview above. Confirm to send to all active users.",
-        reply_markup=broadcast_confirm_keyboard()
-    )
+async def legacy_broadcast_message(message: Message, state: FSMContext):
+    await state.clear()
+    await message.answer("Broadcast has moved to the Master Owner Dashboard. Use /Bot.")
 
 
-@dp.callback_query(F.data == "broadcast_cancel")
-async def broadcast_cancel(callback: CallbackQuery, state: FSMContext):
+@dp.callback_query(F.data.in_({"broadcast_cancel", "broadcast_confirm"}))
+async def legacy_broadcast_callback(callback: CallbackQuery, state: FSMContext):
     if not is_owner(callback.from_user.id):
         return await callback.answer("Access denied", show_alert=True)
-
     await state.clear()
-
-    await callback.message.edit_text(
-        "Broadcast cancelled.",
-        reply_markup=broadcast_keyboard()
-    )
-
-    await callback.answer()
-
-
-@dp.callback_query(F.data == "broadcast_confirm")
-async def broadcast_confirm(callback: CallbackQuery, state: FSMContext):
-    if not is_owner(callback.from_user.id):
-        return await callback.answer("Access denied", show_alert=True)
-
-    data = await state.get_data()
-
-    if not data.get("source_message"):
-        return await callback.answer(
-            "Broadcast draft expired. Start again.",
-            show_alert=True
-        )
-
-    user_ids = await db.get_all_user_ids()
-
-    success = 0
-    failed = 0
-
-    links = data.get("links", [])
-    markup = None
-
-    if links:
-        rows = []
-
-        for i in range(0, len(links), 2):
-            rows.append([
-                InlineKeyboardButton(text=label, url=url)
-                for label, url in links[i:i + 2]
-            ])
-
-        markup = InlineKeyboardMarkup(inline_keyboard=rows)
-
-    await callback.message.edit_text(
-        "Broadcast is being sent..."
-    )
-
-    for user_id in user_ids:
-        try:
-            await bot.copy_message(
-                user_id,
-                data["source_chat"],
-                data["source_message"],
-                reply_markup=markup
-            )
-
-            success += 1
-            await asyncio.sleep(0.05)
-
-        except TelegramForbiddenError:
-            failed += 1
-            await db.mark_user_blocked(user_id)
-
-        except Exception:
-            failed += 1
-            log.exception(
-                "Broadcast failed for user %s",
-                user_id
-            )
-
-    await db.record_broadcast(
-        len(user_ids),
-        success,
-        failed
-    )
-
-    await state.clear()
-
-    await callback.message.edit_text(
-        f"Broadcast completed.\n\n"
-        f"Total: {len(user_ids)}\n"
-        f"Delivered: {success}\n"
-        f"Failed: {failed}",
-        reply_markup=broadcast_keyboard()
-    )
-
-    await callback.answer()
+    await callback.answer("Broadcast has moved to /Bot.", show_alert=True)
 
 
 # HTTP HEALTH CHECK FOR RENDER
@@ -1364,6 +1245,7 @@ async def run_http():
 
 
 # Register the advanced User Management and Broadcast modules.
+dp.include_router(master_router(OWNER_ID, dp, bot))
 dp.include_router(feature_router(bot, OWNER_ID))
 dp.include_router(request_approval_router(bot, OWNER_ID))
 dp.include_router(hourly_post_router(bot, OWNER_ID))
@@ -1373,12 +1255,13 @@ dp.include_router(link_rotate_router(bot, OWNER_ID))
 async def main():
     await db.init_db()
     await init_link_rotate_tables()
+    await init_master_system(OWNER_ID, dp, bot)
     # Revoke old member_limit=1 links from earlier versions before enabling
     # the new Main Channel Join Request workflow.
     await revoke_saved_main_invites(strict=True, legacy_only=True)
 
     runner = await run_http()
-    scheduled_task = asyncio.create_task(scheduled_broadcast_worker(bot))
+    master_broadcast_task = asyncio.create_task(master_broadcast_worker(bot))
     hourly_task = asyncio.create_task(hourly_post_worker(bot))
     link_rotate_task = asyncio.create_task(link_rotate_worker(bot))
 
@@ -1391,18 +1274,19 @@ async def main():
         )
 
     finally:
-        scheduled_task.cancel()
+        master_broadcast_task.cancel()
+        await stop_all_child_bots()
         hourly_task.cancel()
         link_rotate_task.cancel()
         with suppress(asyncio.CancelledError):
-            await scheduled_task
+            await master_broadcast_task
         with suppress(asyncio.CancelledError):
             await hourly_task
         with suppress(asyncio.CancelledError):
             await link_rotate_task
         await runner.cleanup()
         await db.close_db()
-        await bot.session.close()
+        await db.current_bot(bot).session.close()
 
 
 if __name__ == "__main__":

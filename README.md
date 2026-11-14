@@ -38,8 +38,12 @@ Configure these variables in Render:
 - BOT_TOKEN
 - OWNER_ID
 - DATABASE_URL
+- CHILD_BOT_ENCRYPTION_KEY (Fernet key used to encrypt Child Bot tokens at rest)
+- MASTER_BROADCAST_BATCH_SIZE (default 20 recipients per batch)
+- MASTER_BROADCAST_BATCH_DELAY (default 2 seconds between batches)
+- MASTER_BROADCAST_MESSAGE_DELAY (default 0.1 seconds between messages)
 
-Never upload real credentials to GitHub.
+Never upload real credentials to GitHub. Generate a Fernet key for CHILD_BOT_ENCRYPTION_KEY and keep it only in Render environment variables or a local secret store. Do not rotate or delete this key after Child Bot tokens have been saved; without it, saved tokens cannot be decrypted.
 
 ## Deploy on Render
 

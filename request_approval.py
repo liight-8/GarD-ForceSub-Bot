@@ -38,7 +38,7 @@ def request_approval_router(bot: Bot, owner_id: int) -> Router:
     router = Router(name="gard-request-approval")
 
     def is_owner(user_id):
-        return user_id == owner_id
+        return (user_id == owner_id or user_id == db.current_owner_id()) and (db.current_tenant_id() is None or db.is_feature_published('request_approval'))
 
     async def show_panel(message):
         await message.edit_text(
@@ -83,8 +83,8 @@ def request_approval_router(bot: Bot, owner_id: int) -> Router:
         except ValueError:
             return await message.answer("Invalid Channel ID. Send a numeric ID such as -1001234567890.")
         try:
-            chat = await bot.get_chat(channel_id)
-            member = await bot.get_chat_member(channel_id, bot.id)
+            chat = await db.current_bot(bot).get_chat(channel_id)
+            member = await db.current_bot(bot).get_chat_member(channel_id, db.current_bot(bot).id)
         except Exception as exc:
             log.info("Request Approval channel validation failed for %s: %s", channel_id, exc)
             return await message.answer("I cannot access this channel. Check the ID and make the bot an administrator.")
@@ -95,14 +95,14 @@ def request_approval_router(bot: Bot, owner_id: int) -> Router:
         if await db.get_request_approval_channel(channel_id):
             return await message.answer("This channel is already configured in Request Approval.")
         try:
-            invite = await bot.create_chat_invite_link(
+            invite = await db.current_bot(bot).create_chat_invite_link(
                 chat_id=channel_id, name="Request Approval", creates_join_request=True
             )
             added = await db.add_request_approval_channel(channel_id, chat.title, invite.invite_link)
             if not added:
                 from contextlib import suppress
                 with suppress(Exception):
-                    await bot.revoke_chat_invite_link(channel_id, invite.invite_link)
+                    await db.current_bot(bot).revoke_chat_invite_link(channel_id, invite.invite_link)
                 return await message.answer("This channel is already configured.")
         except Exception:
             log.exception("Could not add Request Approval channel %s", channel_id)
@@ -167,7 +167,7 @@ def request_approval_router(bot: Bot, owner_id: int) -> Router:
         if not saved:
             return await call.answer("Channel is no longer configured.", show_alert=True)
         try:
-            await bot.revoke_chat_invite_link(chat_id=channel_id, invite_link=saved["invite_link"])
+            await db.current_bot(bot).revoke_chat_invite_link(chat_id=channel_id, invite_link=saved["invite_link"])
         except TelegramBadRequest as exc:
             log.warning("Could not revoke Request Approval invite for %s: %s", channel_id, exc)
         except Exception:
@@ -221,7 +221,7 @@ def request_approval_router(bot: Bot, owner_id: int) -> Router:
             return await call.answer("Channel is no longer configured.", show_alert=True)
         joined = await db.get_request_approval_joined_count(channel_id)
         try:
-            active = await bot.get_chat_member_count(channel_id)
+            active = await db.current_bot(bot).get_chat_member_count(channel_id)
             active_text = str(active)
         except Exception:
             log.exception("Could not read current member count for %s", channel_id)
@@ -247,7 +247,7 @@ async def process_request_approval_join(bot: Bot, request: ChatJoinRequest) -> b
         return False
     user = request.from_user
     try:
-        await bot.approve_chat_join_request(chat_id=channel_id, user_id=user.id)
+        await db.current_bot(bot).approve_chat_join_request(chat_id=channel_id, user_id=user.id)
     except TelegramBadRequest as exc:
         log.warning("Request Approval auto-approval failed for %s in %s: %s", user.id, channel_id, exc)
         return True
@@ -256,7 +256,7 @@ async def process_request_approval_join(bot: Bot, request: ChatJoinRequest) -> b
         return True
     await db.record_request_approval_join(channel_id, user.id)
     try:
-        await bot.send_message(user.id, "Welcome.....! Request Approved ✅")
+        await db.current_bot(bot).send_message(user.id, "Welcome.....! Request Approved ✅")
     except Exception as exc:
         log.info("Could not DM approval confirmation to user %s: %s", user.id, exc)
     log.info("Request Approval approved user %s in channel %s", user.id, channel_id)

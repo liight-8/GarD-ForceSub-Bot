@@ -53,7 +53,7 @@ def hourly_post_router(bot: Bot, owner_id: int) -> Router:
     router = Router(name="gard-hourly-post-v2")
 
     def is_owner(user_id):
-        return user_id == owner_id
+        return (user_id == owner_id or user_id == db.current_owner_id()) and (db.current_tenant_id() is None or db.is_feature_published('hourly_post'))
 
     async def show_home(target):
         await target.edit_text(
@@ -239,8 +239,8 @@ def hourly_post_router(bot: Bot, owner_id: int) -> Router:
         data = await state.get_data()
         feature_name = data.get("hourly_feature")
         try:
-            channel = await bot.get_chat(int(raw) if raw.lstrip("-").isdigit() else raw)
-            member = await bot.get_chat_member(channel.id, bot.id)
+            channel = await db.current_bot(bot).get_chat(int(raw) if raw.lstrip("-").isdigit() else raw)
+            member = await db.current_bot(bot).get_chat_member(channel.id, db.current_bot(bot).id)
             if member.status not in ("administrator", "creator"):
                 return await message.answer("Please make the bot an administrator first.")
             created = await db.add_hourly_feature_channel(
@@ -369,7 +369,7 @@ def hourly_post_router(bot: Bot, owner_id: int) -> Router:
             )
             await state.set_state(next_state)
             try:
-                await message.bot.edit_message_text(
+                await message.db.current_bot(bot).edit_message_text(
                     f"CONTENT RECEIVED\n\n{len(ids)} message(s).\n\n{prompt}",
                     chat_id=data["hourly_source"],
                     message_id=data["status_message_id"],
@@ -386,7 +386,7 @@ def hourly_post_router(bot: Bot, owner_id: int) -> Router:
         ids.append(message.message_id)
         await state.update_data(hourly_ids=ids)
         try:
-            await message.bot.edit_message_text(
+            await message.db.current_bot(bot).edit_message_text(
                 f"CONTENT RECEIVED\n\n{len(ids)}/20 messages added.\nSend more content or DONE.",
                 chat_id=data["hourly_source"],
                 message_id=data["status_message_id"]
@@ -402,7 +402,7 @@ def hourly_post_router(bot: Bot, owner_id: int) -> Router:
             "Button text | https://example.com\n\n"
             "You can add up to 8 HTTPS buttons. Send SKIP or press Skip links if no buttons are needed."
         )
-        await message.bot.edit_message_text(
+        await message.db.current_bot(bot).edit_message_text(
             prompt,
             chat_id=data["hourly_source"],
             message_id=data["status_message_id"],
@@ -451,7 +451,7 @@ def hourly_post_router(bot: Bot, owner_id: int) -> Router:
         )
         await state.clear()
         timing = f"Every {format_interval(interval_minutes)}" if interval_minutes else scheduled_at.astimezone(IST).strftime("%d %b %Y, %I:%M %p IST")
-        await message.bot.edit_message_text(
+        await message.db.current_bot(bot).edit_message_text(
             f"POST SAVED\n\nPost ID: #{post_id}\n"
             f"Feature: {FEATURES[feature_name]}\n"
             f"Content items: {len(data['hourly_ids'])}\n"
@@ -532,6 +532,9 @@ def hourly_post_router(bot: Bot, owner_id: int) -> Router:
 
 async def hourly_post_worker(bot: Bot):
     while True:
+        if db.current_tenant_id() is not None and not db.is_feature_published("hourly_post"):
+            await asyncio.sleep(5)
+            continue
         try:
             due_posts = await db.get_due_hourly_posts()
             for post in due_posts:
@@ -547,7 +550,7 @@ async def hourly_post_worker(bot: Bot):
                         await db.finish_hourly_post(post_id, None)
                         continue
                     for index, message_id in enumerate(message_ids):
-                        await bot.copy_message(
+                        await db.current_bot(bot).copy_message(
                             int(post["channel_id"]),
                             int(post["source_chat"]),
                             int(message_id),
