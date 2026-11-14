@@ -761,15 +761,29 @@ async def _disconnect_channel(history_id):
     return True
 
 async def _show_channels(target):
-    records = await _bot_records()
+    await _sync_channel_history()
+    async with db.acquire() as c:
+        rows = await c.fetch("""
+            SELECT id,bot_username,owner_id,feature,channel_name,channel_id
+            FROM master_channel_history
+            WHERE disconnected_at IS NULL
+            ORDER BY bot_username,feature,channel_name LIMIT 40
+        """)
     lines = ["CHANNELS — ALL CHILD BOTS", ""]
-    for r in records:
-        channels = await _bot_channels(r["bot_id"], r["owner_id"], _child_bots.get(r["bot_id"]))
-        if channels:
-            lines.append(f"@{r['username']}")
-            lines.extend(channels[:8])
-            lines.append("")
-    await target.edit_text("\n".join(lines)[:3900] if len(lines) > 2 else "No connected channels found.", reply_markup=kb([[btn("Back", "master:dashboard")]]))
+    buttons = []
+    for row in rows:
+        lines.append(
+            f"@{row['bot_username']} | Owner: {row['owner_id']} | {row['feature']} | "
+            f"{row['channel_name']} ({row['channel_id']})"
+        )
+        buttons.append([btn(f"@{row['bot_username']} | {row['feature']} | {row['channel_name']}", f"master:channel:{row['id']}")])
+    if not rows:
+        lines.append("No connected channels found.")
+    buttons.extend([
+        [btn("Channel History", "master:channel_history")],
+        [btn("Back", "master:dashboard")],
+    ])
+    await target.edit_text("\n".join(lines)[:3900], reply_markup=kb(buttons))
 
 async def _show_activity(target):
     async with db.acquire() as c:
@@ -1351,6 +1365,28 @@ def master_router(owner_id, dispatcher, master_bot):
             await _show_features(call.message)
         elif action == "channels":
             await _show_channels(call.message)
+        elif action == "channel":
+            await _show_channel_detail(call.message, int(key[2]))
+        elif action == "channel_history":
+            await _show_channel_history(call.message)
+        elif action == "channel_disconnect":
+            history_id = int(key[2])
+            await call.message.edit_text(
+                "DISCONNECT CHANNEL?\n\nThis removes the channel from the Child Bot's active feature configuration. Its history will remain in Master Owner logs.",
+                reply_markup=kb([
+                    [btn("Confirm Disconnect", f"master:channel_disconnect_yes:{history_id}")],
+                    [btn("Cancel", f"master:channel:{history_id}")],
+                ])
+            )
+        elif action == "channel_disconnect_yes":
+            history_id = int(key[2])
+            changed = await _disconnect_channel(history_id)
+            if changed:
+                await call.answer("Channel disconnected.", show_alert=True)
+                await _show_channels(call.message)
+            else:
+                await call.answer("Channel is no longer connected.", show_alert=True)
+                await _show_channels(call.message)
         elif action == "activity":
             await _show_activity(call.message)
         elif action == "security":
