@@ -1318,12 +1318,16 @@ def master_router(owner_id, dispatcher, master_bot):
             me = await candidate.get_me()
             if not me.is_bot or not me.username:
                 raise ValueError("BotFather token is not valid.")
+            if _master_bot and me.id == _master_bot.id:
+                raise ValueError("You cannot register the Master Bot as a Child Bot.")
             await db.ensure_tenant_schema(me.id, message.from_user.id, candidate)
             await _save_child_bot(message.from_user.id, message.from_user.username, token, me.id, me.first_name)
             started = await start_child_runtime(me.id, message.from_user.id, token)
             await state.clear()
             if not started:
                 return await message.answer("The bot was registered but could not start. Please contact support.")
+            with suppress(Exception):
+                await message.delete()
             await message.answer(
                 f"CHILD BOT CREATED\n\nUsername: @{me.username}\nBot link: https://t.me/{me.username}\nBot limit: {limit['used']+1}/{limit['max_bots']}\n\nOpen your Child Bot and press /start to access its Owner Panel.",
                 reply_markup=kb([[btn("Back to Features", "catalog:home")]])
