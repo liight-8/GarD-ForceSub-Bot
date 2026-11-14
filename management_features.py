@@ -201,6 +201,7 @@ def feature_router(bot: Bot, owner_id: int) -> Router:
     async def broadcast_scheduled(call: CallbackQuery):
         if db.current_tenant_id() is not None or not owner(call.from_user.id):
             return await call.answer("Access denied", show_alert=True)
+        return await call.answer("Broadcast has moved to /Bot.", show_alert=True)
         posts = await db.get_scheduled_posts(10)
         if not posts:
             text = "SCHEDULED POSTS\n\nNo pending scheduled posts."
@@ -215,6 +216,7 @@ def feature_router(bot: Bot, owner_id: int) -> Router:
     async def broadcast_schedule_new(call: CallbackQuery, state: FSMContext):
         if db.current_tenant_id() is not None or not owner(call.from_user.id):
             return await call.answer("Access denied", show_alert=True)
+        return await call.answer("Broadcast has moved to /Bot.", show_alert=True)
         await state.clear()
         await state.set_state(FeatureFlow.schedule_content)
         await call.message.edit_text(
@@ -234,6 +236,7 @@ def feature_router(bot: Bot, owner_id: int) -> Router:
     async def schedule_content(message: Message, state: FSMContext):
         if db.current_tenant_id() is not None or not owner(message.from_user.id):
             return
+        return await message.answer("Broadcast has moved to /Bot.")
         if message.content_type not in ("text", "photo", "video", "document", "audio"):
             return await message.answer("Unsupported content. Send text, photo, video, document or audio. GIF is not supported.")
         await state.update_data(source_chat=message.chat.id, source_message=message.message_id)
@@ -253,6 +256,7 @@ def feature_router(bot: Bot, owner_id: int) -> Router:
     async def schedule_links(message: Message, state: FSMContext):
         if db.current_tenant_id() is not None or not owner(message.from_user.id):
             return
+        return await message.answer("Broadcast has moved to /Bot.")
         raw = (message.text or "").strip()
         links = []
         if raw.upper() != "SKIP":
@@ -281,6 +285,7 @@ def feature_router(bot: Bot, owner_id: int) -> Router:
     async def schedule_time(message: Message, state: FSMContext):
         if db.current_tenant_id() is not None or not owner(message.from_user.id):
             return
+        return await message.answer("Broadcast has moved to /Bot.")
         try:
             local = datetime.strptime((message.text or "").strip(), "%Y-%m-%d %H:%M").replace(tzinfo=IST)
             scheduled_at = local.astimezone(ZoneInfo("UTC"))
@@ -303,6 +308,7 @@ def feature_router(bot: Bot, owner_id: int) -> Router:
     async def broadcast_cancel_scheduled(call: CallbackQuery):
         if db.current_tenant_id() is not None or not owner(call.from_user.id):
             return await call.answer("Access denied", show_alert=True)
+        return await call.answer("Broadcast has moved to /Bot.", show_alert=True)
         try:
             post_id = int(call.data.split(":", 1)[1])
         except ValueError:
@@ -319,6 +325,7 @@ def feature_router(bot: Bot, owner_id: int) -> Router:
     async def broadcast_history(call: CallbackQuery):
         if db.current_tenant_id() is not None or not owner(call.from_user.id):
             return await call.answer("Access denied", show_alert=True)
+        return await call.answer("Broadcast has moved to /Bot.", show_alert=True)
         posts = await db.get_broadcast_history(10)
         if not posts:
             return await call.message.edit_text("POST HISTORY\n\nNo broadcasts sent yet.", reply_markup=broadcast_keyboard())
@@ -329,6 +336,7 @@ def feature_router(bot: Bot, owner_id: int) -> Router:
     async def broadcast_history_item(call: CallbackQuery):
         if db.current_tenant_id() is not None or not owner(call.from_user.id):
             return await call.answer("Access denied", show_alert=True)
+        return await call.answer("Broadcast has moved to /Bot.", show_alert=True)
         try:
             post_id = int(call.data.split(":", 1)[1])
         except ValueError:
@@ -347,6 +355,7 @@ def feature_router(bot: Bot, owner_id: int) -> Router:
     async def broadcast_stats(call: CallbackQuery):
         if db.current_tenant_id() is not None or not owner(call.from_user.id):
             return await call.answer("Access denied", show_alert=True)
+        return await call.answer("Broadcast has moved to /Bot.", show_alert=True)
         s = await db.get_broadcast_overview()
         await call.message.edit_text(
             "BROADCAST STATS\n\n"
