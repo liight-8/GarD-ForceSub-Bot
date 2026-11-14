@@ -1,8 +1,10 @@
+import asyncio
 import os
 import sys
 from pathlib import Path
 from datetime import datetime, timezone
 
+import pytest
 from cryptography.fernet import Fernet
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -55,3 +57,32 @@ def test_broadcast_rate_limits_are_bounded():
     assert 1 <= master_system.BROADCAST_BATCH_SIZE <= 100
     assert master_system.BROADCAST_BATCH_DELAY >= 0.5
     assert master_system.BROADCAST_MESSAGE_DELAY >= 0.05
+
+
+def test_child_bot_database_isolation():
+    if not os.getenv("DATABASE_URL"):
+        pytest.skip("DATABASE_URL is not configured for integration tests")
+
+    import database as db
+
+    async def run():
+        try:
+            await db.init_db()
+            await db.save_user(910001, "master_user", "Master", started=True)
+            await db.save_user(910002, "join_request_only", "Request", started=False)
+            await db.ensure_tenant_schema(910000001, 910003)
+            async with db.tenant_context(910000001, 910003):
+                await db.save_user(920001, "child_user", "Child", started=True)
+                await db.save_user(920002, "child_request_only", "Request", started=False)
+                assert await db.get_started_user_ids() == [920001]
+                assert await db.get_user(910001) is None
+                page = await db.get_user_page(1, 10)
+                assert page["total"] == 1
+                assert page["users"][0]["user_id"] == 920001
+            async with db.tenant_context(None, None):
+                assert await db.get_started_user_ids() == [910001]
+                assert await db.get_user(920001) is None
+        finally:
+            await db.close_db()
+
+    asyncio.run(run())
