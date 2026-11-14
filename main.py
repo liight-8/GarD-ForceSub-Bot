@@ -119,7 +119,7 @@ async def remove_main_button_after_five_minutes(user_id, chat_id, message_id, ma
     """Keep the Main Channel button on the thank-you post for five minutes."""
     await asyncio.sleep(300)
     try:
-        await bot.edit_message_reply_markup(
+        await db.current_bot(bot).edit_message_reply_markup(
             chat_id=chat_id,
             message_id=message_id,
             reply_markup=None
@@ -134,11 +134,11 @@ async def remove_main_button_after_five_minutes(user_id, chat_id, message_id, ma
     # Channel. If they left during the five-minute window, keep it available
     # for the refreshed verification page.
     try:
-        member = await bot.get_chat_member(main_channel_id, user_id)
+        member = await db.current_bot(bot).get_chat_member(main_channel_id, user_id)
         if member_is_present(member):
             if invite_link:
                 with suppress(Exception):
-                    await bot.revoke_chat_invite_link(
+                    await db.current_bot(bot).revoke_chat_invite_link(
                         chat_id=main_channel_id,
                         invite_link=invite_link
                     )
@@ -157,7 +157,7 @@ async def user_meets_force_conditions(user_id):
         if channel_id in saved:
             continue
         try:
-            member = await bot.get_chat_member(channel_id, user_id)
+            member = await db.current_bot(bot).get_chat_member(channel_id, user_id)
             if member_is_present(member):
                 continue
         except Exception as exc:
@@ -176,7 +176,7 @@ async def approve_pending_main_request(user_id):
     if not await user_meets_force_conditions(user_id):
         return False
     try:
-        await bot.approve_chat_join_request(chat_id=main_channel_id, user_id=user_id)
+        await db.current_bot(bot).approve_chat_join_request(chat_id=main_channel_id, user_id=user_id)
         await db.delete_main_request(user_id)
         log.info("Main Channel request approved for user %s", user_id)
         return True
@@ -215,7 +215,7 @@ async def render_user_post(user_id):
         done = channel_id in received
         if not done:
             try:
-                member = await bot.get_chat_member(channel_id, user_id)
+                member = await db.current_bot(bot).get_chat_member(channel_id, user_id)
                 done = member_is_present(member)
             except Exception as exc:
                 log.warning("Membership check failed for user %s in %s: %s", user_id, channel_id, exc)
@@ -243,7 +243,7 @@ async def render_user_post(user_id):
     # If the user is already in the Main Channel, show the configured ending text.
     if all_force_done and main_channel_id:
         try:
-            main_member = await bot.get_chat_member(main_channel_id, user_id)
+            main_member = await db.current_bot(bot).get_chat_member(main_channel_id, user_id)
             if member_is_present(main_member):
                 await safe_edit(target[0], target[1], await db.get_ending_text(), None)
                 return
@@ -257,13 +257,13 @@ async def render_user_post(user_id):
         # Keep the existing Main Channel join-request invite flow.
         if invite and invite_mode == "direct":
             with suppress(Exception):
-                await bot.revoke_chat_invite_link(chat_id=main_channel_id, invite_link=invite)
+                await db.current_bot(bot).revoke_chat_invite_link(chat_id=main_channel_id, invite_link=invite)
             await db.delete_user_main_invite(user_id)
             invite = None
 
         if not invite:
             try:
-                created = await bot.create_chat_invite_link(
+                created = await db.current_bot(bot).create_chat_invite_link(
                     chat_id=main_channel_id,
                     creates_join_request=True,
                     name=f"GarD-{user_id}"
@@ -580,7 +580,7 @@ async def decline_confirm(callback: CallbackQuery, state: FSMContext):
         await state.clear()
         return await callback.answer("Request record not found. Start again.", show_alert=True)
     try:
-        await bot.decline_chat_join_request(chat_id=channel_id, user_id=user_id)
+        await db.current_bot(bot).decline_chat_join_request(chat_id=channel_id, user_id=user_id)
     except TelegramBadRequest as exc:
         message = str(exc).lower()
         if not any(term in message for term in ("not found", "not pending", "already declined", "already participant")):
@@ -637,11 +637,11 @@ async def get_channel_id(message: Message, state: FSMContext):
     try:
         channel_id = int((message.text or "").strip())
 
-        chat = await bot.get_chat(channel_id)
+        chat = await db.current_bot(bot).get_chat(channel_id)
 
-        member = await bot.get_chat_member(
+        member = await db.current_bot(bot).get_chat_member(
             channel_id,
-            bot.id
+            db.current_bot(bot).id
         )
 
     except Exception:
@@ -874,7 +874,7 @@ async def revoke_saved_main_invites(strict=True, legacy_only=False):
     failures = []
     for item in saved:
         try:
-            await bot.revoke_chat_invite_link(
+            await db.current_bot(bot).revoke_chat_invite_link(
                 chat_id=item["channel_id"],
                 invite_link=item["invite_link"]
             )
@@ -935,8 +935,8 @@ async def main_link(message: Message, state: FSMContext):
         return await message.answer("Optional invite link must start with https://t.me/.")
 
     try:
-        chat = await bot.get_chat(channel_id)
-        member = await bot.get_chat_member(channel_id, bot.id)
+        chat = await db.current_bot(bot).get_chat(channel_id)
+        member = await db.current_bot(bot).get_chat_member(channel_id, db.current_bot(bot).id)
     except Exception:
         return await message.answer("Main Channel is not accessible. Check its ID and add the bot as administrator.")
 
@@ -1044,7 +1044,7 @@ async def chat_member_handler(update):
                     )
             else:
                 with suppress(Exception):
-                    await bot.send_message(
+                    await db.current_bot(bot).send_message(
                         user_id,
                         thank_you,
                         reply_markup=main_join_keyboard(saved_invite) if saved_invite else None
@@ -1235,7 +1235,7 @@ async def broadcast_links(message: Message, state: FSMContext):
     await state.update_data(links=links)
     await state.set_state(Flow.broadcast_confirm)
 
-    await bot.copy_message(
+    await db.current_bot(bot).copy_message(
         message.chat.id,
         data["source_chat"],
         data["source_message"]
@@ -1300,7 +1300,7 @@ async def broadcast_confirm(callback: CallbackQuery, state: FSMContext):
 
     for user_id in user_ids:
         try:
-            await bot.copy_message(
+            await db.current_bot(bot).copy_message(
                 user_id,
                 data["source_chat"],
                 data["source_message"],
@@ -1416,7 +1416,7 @@ async def main():
             await link_rotate_task
         await runner.cleanup()
         await db.close_db()
-        await bot.session.close()
+        await db.current_bot(bot).session.close()
 
 
 if __name__ == "__main__":
