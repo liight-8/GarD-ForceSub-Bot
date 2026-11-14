@@ -1207,7 +1207,23 @@ def master_router(owner_id, dispatcher, master_bot):
         except ValueError:
             return await message.answer("Send a valid numeric Telegram User ID.")
         await state.clear()
-        await _show_customer(message, customer_id)
+        async with db.acquire() as c:
+            r = await c.fetchrow("""
+                SELECT c.owner_id,c.username,c.max_bots,c.created_at,
+                       COUNT(b.bot_id)::int AS bot_count
+                FROM master_customers c LEFT JOIN master_child_bots b ON b.owner_id=c.owner_id
+                WHERE c.owner_id=$1 GROUP BY c.owner_id,c.username,c.max_bots,c.created_at
+            """, customer_id)
+        if not r:
+            return await message.answer("Customer not found.", reply_markup=kb([[btn("Back", "master:customers")]]))
+        await message.answer(
+            f"CUSTOMER PROFILE\\n\\nTelegram ID: {r['owner_id']}\\nUsername: @{r['username'] or 'No username'}\\nChild Bots: {r['bot_count']}\\nBot Limit: {r['max_bots']}\\nCreated: {r['created_at'].astimezone(IST).strftime('%d %b %Y')}",
+            reply_markup=kb([
+                [btn("Increase Limit +1", f"master:limit:+:{customer_id}"), btn("Decrease Limit -1", f"master:limit:-:{customer_id}")],
+                [btn("Customer Support Settings", "master:support")],
+                [btn("Back", "master:customers")],
+            ])
+        )
 
     @router.message(MasterFlow.support_edit)
     async def support_edit_save(message: Message, state: FSMContext):
