@@ -1,6 +1,57 @@
 import os
 import asyncpg
+from contextvars import ContextVar
+from contextlib import asynccontextmanager
 from dotenv import load_dotenv
+
+_tenant_bot_id = ContextVar("gard_tenant_bot_id", default=None)
+_current_owner_id = ContextVar("gard_current_owner_id", default=None)
+_current_bot = ContextVar("gard_current_bot", default=None)
+
+def current_tenant_id():
+    return _tenant_bot_id.get()
+
+def current_owner_id():
+    return _current_owner_id.get()
+
+def current_bot(default=None):
+    return _current_bot.get() or default
+
+@asynccontextmanager
+async def tenant_context(bot_id=None, owner_id=None, bot=None):
+    tenant_token = _tenant_bot_id.set(int(bot_id) if bot_id is not None else None)
+    owner_token = _current_owner_id.set(int(owner_id) if owner_id is not None else None)
+    bot_token = _current_bot.set(bot)
+    try:
+        yield
+    finally:
+        _current_bot.reset(bot_token)
+        _current_owner_id.reset(owner_token)
+        _tenant_bot_id.reset(tenant_token)
+
+@asynccontextmanager
+async def acquire():
+    if _pool is None:
+        raise RuntimeError("Database pool is not initialized")
+    async with _pool.acquire() as conn:
+        tenant_id = _tenant_bot_id.get()
+        if tenant_id is None:
+            await conn.execute("SET search_path TO public")
+        else:
+            schema = f"tenant_{int(tenant_id)}"
+            await conn.execute(f'SET search_path TO "{schema}", public')
+        yield conn
+
+async def ensure_tenant_schema(bot_id, owner_id=None, bot=None):
+    if _pool is None:
+        raise RuntimeError("Database pool is not initialized")
+    schema = f"tenant_{int(bot_id)}"
+    async with _pool.acquire() as conn:
+        await conn.execute(f'CREATE SCHEMA IF NOT EXISTS "{schema}"')
+    async with tenant_context(bot_id, owner_id, bot):
+        await init_db()
+        from link_rotate import init_link_rotate_tables
+        await init_link_rotate_tables()
 
 load_dotenv()
 DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
@@ -12,11 +63,12 @@ async def init_db():
     if not DATABASE_URL:
         raise RuntimeError("DATABASE_URL is missing in Render environment variables")
 
-    _pool = await asyncpg.create_pool(
-        DATABASE_URL, min_size=1, max_size=5, command_timeout=30, ssl="require"
-    )
+    if _pool is None:
+        _pool = await asyncpg.create_pool(
+            DATABASE_URL, min_size=1, max_size=10, command_timeout=30, ssl="require"
+        )
 
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         await c.execute("""
             CREATE TABLE IF NOT EXISTS gard_users (
                 user_id BIGINT PRIMARY KEY,
