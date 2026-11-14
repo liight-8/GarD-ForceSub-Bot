@@ -32,7 +32,7 @@ def feature_router(bot: Bot, owner_id: int) -> Router:
     router = Router(name="gard-management")
 
     def owner(user_id):
-        return user_id == owner_id
+        return user_id == owner_id or user_id == db.current_owner_id()
 
     def button(text, data):
         return InlineKeyboardButton(text=text, callback_data=data)
@@ -382,7 +382,7 @@ async def scheduled_broadcast_worker(bot: Bot):
                 user_ids = await db.get_all_user_ids()
                 for user_id in user_ids:
                     try:
-                        await bot.copy_message(
+                        await db.current_bot(bot).copy_message(
                             user_id, post["source_chat"], post["source_message"],
                             reply_markup=markup
                         )
