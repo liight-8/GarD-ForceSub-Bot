@@ -180,7 +180,7 @@ async def close_db():
 
 
 async def save_user(user_id, username=None, first_name=None):
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         await c.execute("""
             INSERT INTO gard_users(user_id, username, first_name)
             VALUES($1, $2, $3)
@@ -193,7 +193,7 @@ async def save_user(user_id, username=None, first_name=None):
 
 
 async def get_user_stats():
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         r = await c.fetchrow("""
             SELECT COUNT(*) AS total,
                    COUNT(*) FILTER (WHERE is_blocked=FALSE) AS active,
@@ -205,18 +205,18 @@ async def get_user_stats():
 
 
 async def get_all_user_ids():
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         rows = await c.fetch("SELECT user_id FROM gard_users ORDER BY joined_at, user_id")
         return [r["user_id"] for r in rows]
 
 
 async def mark_user_blocked(user_id):
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         await c.execute("UPDATE gard_users SET is_blocked=TRUE WHERE user_id=$1", user_id)
 
 
 async def get_force_channels():
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         rows = await c.fetch("""
             SELECT channel_id, channel_name, invite_link, position
             FROM gard_channels WHERE channel_type='force' ORDER BY position
@@ -225,7 +225,7 @@ async def get_force_channels():
 
 
 async def add_force_channel(channel_id, channel_name, invite_link):
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         async with c.transaction():
             count = await c.fetchval("SELECT COUNT(*) FROM gard_channels WHERE channel_type='force'")
             if count >= 4:
@@ -241,7 +241,7 @@ async def add_force_channel(channel_id, channel_name, invite_link):
 
 
 async def update_force_channel(channel_id, channel_name, invite_link):
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         result = await c.execute("""
             UPDATE gard_channels SET channel_name=$1, invite_link=$2
             WHERE channel_id=$3 AND channel_type='force'
@@ -250,7 +250,7 @@ async def update_force_channel(channel_id, channel_name, invite_link):
 
 
 async def remove_force_channel(channel_id):
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         async with c.transaction():
             await c.execute("DELETE FROM gard_channels WHERE channel_id=$1 AND channel_type='force'", channel_id)
             await c.execute("DELETE FROM gard_requests WHERE channel_id=$1", channel_id)
@@ -260,7 +260,7 @@ async def remove_force_channel(channel_id):
 
 
 async def save_main_channel_config(channel_id, link):
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         async with c.transaction():
             await c.execute("""
                 INSERT INTO gard_settings(key, value) VALUES('main_channel_id', $1)
@@ -276,7 +276,7 @@ async def save_main_channel_config(channel_id, link):
 
 
 async def get_main_channel_id():
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         value = await c.fetchval("SELECT value FROM gard_settings WHERE key='main_channel_id'")
         try:
             return int(value) if value else None
@@ -285,12 +285,12 @@ async def get_main_channel_id():
 
 
 async def get_main_channel_link():
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         return await c.fetchval("SELECT value FROM gard_settings WHERE key='main_link'")
 
 
 async def remove_main_channel_link():
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         async with c.transaction():
             await c.execute("DELETE FROM gard_settings WHERE key IN ('main_link','main_channel_id')")
             await c.execute("DELETE FROM gard_main_invites")
@@ -298,19 +298,19 @@ async def remove_main_channel_link():
 
 
 async def get_all_main_invites():
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         rows = await c.fetch("SELECT user_id, channel_id, invite_link, invite_mode FROM gard_main_invites")
         return [dict(r) for r in rows]
 
 
 async def get_legacy_main_invites():
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         rows = await c.fetch("SELECT user_id, channel_id, invite_link FROM gard_main_invites WHERE invite_mode='legacy'")
         return [dict(r) for r in rows]
 
 
 async def get_user_main_invite(user_id, channel_id):
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         return await c.fetchval(
             "SELECT invite_link FROM gard_main_invites WHERE user_id=$1 AND channel_id=$2",
             user_id, channel_id
@@ -318,7 +318,7 @@ async def get_user_main_invite(user_id, channel_id):
 
 
 async def get_user_main_invite_mode(user_id, channel_id):
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         return await c.fetchval(
             "SELECT invite_mode FROM gard_main_invites WHERE user_id=$1 AND channel_id=$2",
             user_id, channel_id
@@ -326,7 +326,7 @@ async def get_user_main_invite_mode(user_id, channel_id):
 
 
 async def save_user_main_invite(user_id, channel_id, invite_link, mode="request"):
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         await c.execute("""
             INSERT INTO gard_main_invites(user_id, channel_id, invite_link, invite_mode)
             VALUES($1, $2, $3, $4)
@@ -339,12 +339,12 @@ async def save_user_main_invite(user_id, channel_id, invite_link, mode="request"
 
 
 async def delete_user_main_invite(user_id):
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         await c.execute("DELETE FROM gard_main_invites WHERE user_id=$1", user_id)
 
 
 async def save_instructions(value):
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         await c.execute("""
             INSERT INTO gard_settings(key, value) VALUES('instructions', $1)
             ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value
@@ -352,12 +352,12 @@ async def save_instructions(value):
 
 
 async def get_instructions():
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         return await c.fetchval("SELECT value FROM gard_settings WHERE key='instructions'") or ""
 
 
 async def save_user_request(user_id, channel_id):
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         await c.execute("""
             INSERT INTO gard_requests(user_id, channel_id) VALUES($1, $2)
             ON CONFLICT(user_id, channel_id) DO NOTHING
@@ -365,26 +365,26 @@ async def save_user_request(user_id, channel_id):
 
 
 async def delete_user_request(user_id, channel_id):
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         result = await c.execute("DELETE FROM gard_requests WHERE user_id=$1 AND channel_id=$2", user_id, channel_id)
         return result.endswith("1")
 
 
 async def has_user_request(user_id, channel_id):
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         return bool(await c.fetchval(
             "SELECT 1 FROM gard_requests WHERE user_id=$1 AND channel_id=$2", user_id, channel_id
         ))
 
 
 async def get_user_requests(user_id):
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         rows = await c.fetch("SELECT channel_id FROM gard_requests WHERE user_id=$1", user_id)
         return [r["channel_id"] for r in rows]
 
 
 async def save_user_message(user_id, chat_id, message_id):
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         await c.execute("""
             INSERT INTO gard_user_posts(user_id, chat_id, message_id) VALUES($1, $2, $3)
             ON CONFLICT(user_id) DO UPDATE SET chat_id=EXCLUDED.chat_id, message_id=EXCLUDED.message_id
@@ -392,18 +392,18 @@ async def save_user_message(user_id, chat_id, message_id):
 
 
 async def get_user_message(user_id):
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         r = await c.fetchrow("SELECT chat_id, message_id FROM gard_user_posts WHERE user_id=$1", user_id)
         return (r["chat_id"], r["message_id"]) if r else None
 
 
 async def record_broadcast(total, success, failed):
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         await c.execute("INSERT INTO gard_broadcasts(total, success, failed) VALUES($1, $2, $3)", total, success, failed)
 
 
 async def get_broadcast_stats():
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         r = await c.fetchrow("""
             SELECT COUNT(*) AS count,
                    COALESCE(SUM(success), 0) AS success,
@@ -414,7 +414,7 @@ async def get_broadcast_stats():
 
 
 async def get_user(user_id):
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         row = await c.fetchrow("""
             SELECT user_id, username, first_name, joined_at, last_seen, is_blocked
             FROM gard_users WHERE user_id=$1
@@ -423,7 +423,7 @@ async def get_user(user_id):
 
 
 async def save_main_request(user_id, channel_id, invite_link=None):
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         await c.execute("""
             INSERT INTO gard_main_requests(user_id, channel_id, invite_link)
             VALUES($1, $2, $3)
@@ -435,7 +435,7 @@ async def save_main_request(user_id, channel_id, invite_link=None):
 
 
 async def get_main_request(user_id):
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         row = await c.fetchrow("""
             SELECT user_id, channel_id, invite_link, requested_at
             FROM gard_main_requests WHERE user_id=$1
@@ -444,18 +444,18 @@ async def get_main_request(user_id):
 
 
 async def delete_main_request(user_id):
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         await c.execute("DELETE FROM gard_main_requests WHERE user_id=$1", user_id)
 
 
 async def get_users_with_main_requests():
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         rows = await c.fetch("SELECT user_id FROM gard_main_requests ORDER BY requested_at")
         return [r["user_id"] for r in rows]
 
 
 async def save_ending_text(value):
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         await c.execute("""
             INSERT INTO gard_settings(key, value) VALUES('ending_text', $1)
             ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value
@@ -463,7 +463,7 @@ async def save_ending_text(value):
 
 
 async def get_ending_text():
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         return await c.fetchval("SELECT value FROM gard_settings WHERE key='ending_text'") or "Thanks for visiting!\n\nStay tuned for more updates.\n/start"
 
 
@@ -473,7 +473,7 @@ async def get_user_page(page=1, page_size=10):
     page = max(1, int(page))
     page_size = max(1, min(20, int(page_size)))
     offset = (page - 1) * page_size
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         total = await c.fetchval("SELECT COUNT(*) FROM gard_users")
         rows = await c.fetch("""
             SELECT user_id, username, first_name, joined_at, last_seen, is_blocked
@@ -496,7 +496,7 @@ async def get_growth_stats(period="day", limit=14):
         period = "day"
     step = intervals[period][0]
     limit = max(1, min(90, int(limit)))
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         rows = await c.fetch("""
             WITH buckets AS (
                 SELECT date_trunc($1, NOW() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata' - (n * ($2::interval)) AS bucket
@@ -516,7 +516,7 @@ async def get_growth_stats(period="day", limit=14):
 
 
 async def get_user_overview():
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         row = await c.fetchrow("""
             SELECT COUNT(*)::int AS total,
                    COUNT(*) FILTER (WHERE NOT is_blocked)::int AS active,
@@ -530,7 +530,7 @@ async def get_user_overview():
 
 
 async def create_scheduled_table():
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         await c.execute("""
             CREATE TABLE IF NOT EXISTS gard_scheduled_posts (
                 id BIGSERIAL PRIMARY KEY,
@@ -552,7 +552,7 @@ async def create_scheduled_table():
 
 async def add_scheduled_post(source_chat, source_message, links, scheduled_at):
     import json
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         return await c.fetchval("""
             INSERT INTO gard_scheduled_posts(source_chat, source_message, links, scheduled_at)
             VALUES($1, $2, $3::jsonb, $4) RETURNING id
@@ -560,7 +560,7 @@ async def add_scheduled_post(source_chat, source_message, links, scheduled_at):
 
 
 async def get_scheduled_posts(limit=10):
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         rows = await c.fetch("""
             SELECT * FROM gard_scheduled_posts
             WHERE status='scheduled'
@@ -570,13 +570,13 @@ async def get_scheduled_posts(limit=10):
 
 
 async def get_scheduled_post(post_id):
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         row = await c.fetchrow("SELECT * FROM gard_scheduled_posts WHERE id=$1", post_id)
         return dict(row) if row else None
 
 
 async def cancel_scheduled_post(post_id):
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         result = await c.execute("""
             UPDATE gard_scheduled_posts SET status='cancelled'
             WHERE id=$1 AND status='scheduled'
@@ -585,7 +585,7 @@ async def cancel_scheduled_post(post_id):
 
 
 async def claim_due_scheduled_posts():
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         async with c.transaction():
             rows = await c.fetch("""
                 SELECT id FROM gard_scheduled_posts
@@ -605,7 +605,7 @@ async def claim_due_scheduled_posts():
 
 
 async def finish_scheduled_post(post_id, total, success, failed, error=None):
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         await c.execute("""
             UPDATE gard_scheduled_posts
             SET status=$2, total=$3, success=$4, failed=$5,
@@ -619,7 +619,7 @@ async def finish_scheduled_post(post_id, total, success, failed, error=None):
 
 
 async def get_broadcast_history(limit=10):
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         rows = await c.fetch("""
             SELECT id, sent_at, total, success, failed
             FROM gard_broadcasts ORDER BY sent_at DESC LIMIT $1
@@ -632,7 +632,7 @@ async def get_broadcast_overview():
 
 
 async def get_broadcast_history_item(broadcast_id):
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         row = await c.fetchrow("""
             SELECT id, sent_at, total, success, failed
             FROM gard_broadcasts WHERE id=$1
@@ -642,7 +642,7 @@ async def get_broadcast_history_item(broadcast_id):
 
 # Isolated storage for the Request Approval feature.
 async def add_request_approval_channel(channel_id, channel_name, invite_link):
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         exists = await c.fetchval("SELECT 1 FROM gard_request_approval_channels WHERE channel_id=$1", channel_id)
         if exists:
             return False
@@ -654,19 +654,19 @@ async def add_request_approval_channel(channel_id, channel_name, invite_link):
 
 
 async def get_request_approval_channels():
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         rows = await c.fetch("SELECT channel_id, channel_name, invite_link, added_at FROM gard_request_approval_channels ORDER BY added_at, channel_id")
         return [dict(row) for row in rows]
 
 
 async def get_request_approval_channel(channel_id):
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         row = await c.fetchrow("SELECT channel_id, channel_name, invite_link FROM gard_request_approval_channels WHERE channel_id=$1", channel_id)
         return dict(row) if row else None
 
 
 async def remove_request_approval_channel(channel_id):
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         async with c.transaction():
             row = await c.fetchrow("SELECT channel_id, invite_link FROM gard_request_approval_channels WHERE channel_id=$1 FOR UPDATE", channel_id)
             if not row:
@@ -677,7 +677,7 @@ async def remove_request_approval_channel(channel_id):
 
 
 async def record_request_approval_join(channel_id, user_id):
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         await c.execute("""
             INSERT INTO gard_request_approval_joins(channel_id, user_id)
             VALUES($1, $2) ON CONFLICT(channel_id, user_id) DO NOTHING
@@ -685,13 +685,13 @@ async def record_request_approval_join(channel_id, user_id):
 
 
 async def get_request_approval_joined_count(channel_id):
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         return await c.fetchval("SELECT COUNT(*) FROM gard_request_approval_joins WHERE channel_id=$1", channel_id) or 0
 
 
 # ISOLATED HOURLY POST STORAGE
 async def init_hourly_post_tables():
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         await c.execute("""
             CREATE TABLE IF NOT EXISTS gard_hourly_channels (
                 channel_id BIGINT PRIMARY KEY,
@@ -719,7 +719,7 @@ async def init_hourly_post_tables():
 
 
 async def add_hourly_channel(channel_id, channel_name):
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         async with c.transaction():
             result = await c.execute("""
                 INSERT INTO gard_hourly_channels(channel_id, channel_name)
@@ -742,7 +742,7 @@ def _decode_hourly_row(row):
 
 
 async def get_hourly_channels():
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         rows = await c.fetch("""
             SELECT ch.channel_id, ch.channel_name, s.interval_minutes,
                    s.interval_enabled, s.schedule_times, s.schedule_enabled,
@@ -755,13 +755,13 @@ async def get_hourly_channels():
 
 
 async def remove_hourly_channel(channel_id):
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         result = await c.execute("DELETE FROM gard_hourly_channels WHERE channel_id=$1", channel_id)
         return result.endswith("1")
 
 
 async def get_hourly_channel(channel_id):
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         row = await c.fetchrow("""
             SELECT ch.channel_id, ch.channel_name, s.*
             FROM gard_hourly_channels ch JOIN gard_hourly_settings s USING(channel_id)
@@ -771,7 +771,7 @@ async def get_hourly_channel(channel_id):
 
 
 async def set_hourly_interval(channel_id, minutes):
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         await c.execute("""
             UPDATE gard_hourly_settings
             SET interval_minutes=$2, next_run=CASE WHEN interval_enabled THEN NOW()+($2 * INTERVAL '1 minute') ELSE next_run END
@@ -780,7 +780,7 @@ async def set_hourly_interval(channel_id, minutes):
 
 
 async def toggle_hourly_mode(channel_id, mode, enabled, scheduled_start=None):
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         if mode == "interval":
             await c.execute("""
                 UPDATE gard_hourly_settings SET interval_enabled=$2,
@@ -799,7 +799,7 @@ async def toggle_hourly_mode(channel_id, mode, enabled, scheduled_start=None):
 
 async def set_hourly_schedule(channel_id, times):
     import json
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         await c.execute("""
             UPDATE gard_hourly_settings SET schedule_times=$2::jsonb
             WHERE channel_id=$1
@@ -808,7 +808,7 @@ async def set_hourly_schedule(channel_id, times):
 
 async def set_hourly_content(channel_id, mode, source_chat, message_ids, link_buttons=None):
     import json
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         await c.execute("""
             UPDATE gard_hourly_settings
             SET mode=$2, source_chat=$3, message_ids=$4::jsonb, link_buttons=$5::jsonb, queue_index=0
@@ -817,7 +817,7 @@ async def set_hourly_content(channel_id, mode, source_chat, message_ids, link_bu
 
 
 async def get_due_hourly_channels():
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         rows = await c.fetch("""
             SELECT ch.channel_id, ch.channel_name, s.*
             FROM gard_hourly_channels ch
@@ -832,7 +832,7 @@ async def get_due_hourly_channels():
 
 
 async def advance_hourly_channel(channel_id, next_run, queue_index=None, disable=False):
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         await c.execute("""
             UPDATE gard_hourly_settings SET
                 next_run=$2,
@@ -847,7 +847,7 @@ async def advance_hourly_channel(channel_id, next_run, queue_index=None, disable
 
 # HOURLY POST V2 — independent Interval and Schedule services.
 async def init_hourly_post_v2_tables():
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         await c.execute("""
             CREATE TABLE IF NOT EXISTS gard_hourly_features (
                 feature TEXT PRIMARY KEY CHECK (feature IN ('interval', 'schedule')),
@@ -896,7 +896,7 @@ async def init_hourly_post_v2_tables():
 
 
 async def get_hourly_feature_state(feature):
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         row = await c.fetchrow(
             "SELECT feature, enabled, paused_at FROM gard_hourly_features WHERE feature=$1",
             feature
@@ -905,7 +905,7 @@ async def get_hourly_feature_state(feature):
 
 
 async def toggle_hourly_feature(feature, enabled):
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         async with c.transaction():
             if enabled:
                 await c.execute("""
@@ -929,7 +929,7 @@ async def toggle_hourly_feature(feature, enabled):
 
 
 async def get_hourly_feature_channels(feature):
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         rows = await c.fetch("""
             SELECT feature, channel_id, channel_name, added_at
             FROM gard_hourly_feature_channels
@@ -939,7 +939,7 @@ async def get_hourly_feature_channels(feature):
 
 
 async def add_hourly_feature_channel(feature, channel_id, channel_name):
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         await c.execute(
             "INSERT INTO gard_hourly_features(feature) VALUES($1) ON CONFLICT DO NOTHING",
             feature
@@ -952,7 +952,7 @@ async def add_hourly_feature_channel(feature, channel_id, channel_name):
 
 
 async def remove_hourly_feature_channel(feature, channel_id):
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         async with c.transaction():
             await c.execute(
                 "DELETE FROM gard_hourly_posts WHERE feature=$1 AND channel_id=$2",
@@ -974,7 +974,7 @@ async def create_hourly_post(feature, channel_id, source_chat, message_ids,
         scheduled_at if feature == "schedule"
         else datetime.now(ZoneInfo("Asia/Kolkata")) + timedelta(minutes=interval_minutes)
     )
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         row = await c.fetchrow("""
             INSERT INTO gard_hourly_posts(
                 feature, channel_id, source_chat, message_ids, link_buttons,
@@ -988,7 +988,7 @@ async def create_hourly_post(feature, channel_id, source_chat, message_ids,
 
 
 async def get_hourly_feature_posts(feature, channel_id):
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         rows = await c.fetch("""
             SELECT * FROM gard_hourly_posts
             WHERE feature=$1 AND channel_id=$2
@@ -998,7 +998,7 @@ async def get_hourly_feature_posts(feature, channel_id):
 
 
 async def get_due_hourly_posts():
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         rows = await c.fetch("""
             SELECT p.*
             FROM gard_hourly_posts p
@@ -1020,7 +1020,7 @@ def _decode_hourly_v2_post(row):
 
 
 async def finish_hourly_post(post_id, next_run=None):
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         if next_run is None:
             await c.execute("""
                 UPDATE gard_hourly_posts SET status='sent', next_run=NULL
@@ -1034,7 +1034,7 @@ async def finish_hourly_post(post_id, next_run=None):
 
 
 async def set_hourly_post_status(post_id, status):
-    async with _pool.acquire() as c:
+    async with acquire() as c:
         row = await c.fetchrow("""
             UPDATE gard_hourly_posts
             SET status=$2,
