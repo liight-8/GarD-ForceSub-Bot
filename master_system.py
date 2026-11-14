@@ -760,16 +760,19 @@ async def _disconnect_channel(history_id):
     })
     return True
 
-async def _show_channels(target):
+async def _show_channels(target, page=0):
     await _sync_channel_history()
+    page = max(0, int(page))
     async with db.acquire() as c:
+        total = await c.fetchval("SELECT COUNT(*) FROM master_channel_history WHERE disconnected_at IS NULL")
         rows = await c.fetch("""
             SELECT id,bot_username,owner_id,feature,channel_name,channel_id
             FROM master_channel_history
             WHERE disconnected_at IS NULL
-            ORDER BY bot_username,feature,channel_name LIMIT 40
-        """)
-    lines = ["CHANNELS — ALL CHILD BOTS", ""]
+            ORDER BY bot_username,feature,channel_name
+            LIMIT 8 OFFSET $1
+        """, page * 8)
+    lines = ["CHANNELS — ALL CHILD BOTS", f"Connected channel records: {total}", ""]
     buttons = []
     for row in rows:
         lines.append(
@@ -779,6 +782,13 @@ async def _show_channels(target):
         buttons.append([btn(f"@{row['bot_username']} | {row['feature']} | {row['channel_name']}", f"master:channel:{row['id']}")])
     if not rows:
         lines.append("No connected channels found.")
+    nav = []
+    if page > 0:
+        nav.append(btn("Prev", f"master:channels:{page-1}"))
+    if total > (page + 1) * 8:
+        nav.append(btn("Next", f"master:channels:{page+1}"))
+    if nav:
+        buttons.append(nav)
     buttons.extend([
         [btn("Channel History", "master:channel_history")],
         [btn("Back", "master:dashboard")],
@@ -1364,7 +1374,8 @@ def master_router(owner_id, dispatcher, master_bot):
                 await _log(call.from_user.id, "feature_publish_status_changed", {"feature": slug, "published": row["is_published"]})
             await _show_features(call.message)
         elif action == "channels":
-            await _show_channels(call.message)
+            page = int(key[2]) if len(key) > 2 else 0
+            await _show_channels(call.message, page)
         elif action == "channel":
             await _show_channel_detail(call.message, int(key[2]))
         elif action == "channel_history":
