@@ -32,7 +32,7 @@ def feature_router(bot: Bot, owner_id: int) -> Router:
     router = Router(name="gard-management")
 
     def owner(user_id):
-        return user_id == owner_id or user_id == db.current_owner_id()
+        return (user_id == owner_id or user_id == db.current_owner_id()) and (db.current_tenant_id() is None or db.is_feature_published('statistics'))
 
     def button(text, data):
         return InlineKeyboardButton(text=text, callback_data=data)
