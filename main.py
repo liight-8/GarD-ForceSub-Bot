@@ -1202,7 +1202,7 @@ async def broadcast_content(message: Message, state: FSMContext):
     if not is_owner(message.from_user.id):
         return
     if db.current_tenant_id() is not None:
-        return await callback.answer("Broadcast is reserved for the Main Owner.", show_alert=True)
+        return await message.answer("Broadcast is reserved for the Main Owner.")
 
     if message.content_type not in ("text", "photo", "video", "document", "audio"):
         return await message.answer("Unsupported content. Send text, photo, video, document or audio. GIF is not supported.")
@@ -1226,6 +1226,8 @@ async def broadcast_content(message: Message, state: FSMContext):
 async def broadcast_links(message: Message, state: FSMContext):
     if not is_owner(message.from_user.id):
         return
+    if db.current_tenant_id() is not None:
+        return await message.answer("Broadcast is reserved for the Main Owner.")
 
     raw = (message.text or "").strip()
     links = []
