@@ -990,6 +990,9 @@ def link_rotate_router(bot: Bot, owner_id: int) -> Router:
 async def link_rotate_worker(bot: Bot):
     """Background worker that keeps each configured channel on a 5-minute cycle."""
     while True:
+        if db.current_tenant_id() is not None and not db.is_feature_published("link_rotate"):
+            await asyncio.sleep(5)
+            continue
         try:
             channel_ids = await due_link_rotate_channels()
             for channel_id in channel_ids:
