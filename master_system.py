@@ -943,6 +943,8 @@ def master_router(owner_id, dispatcher, master_bot):
     async def master_command(message: Message, state: FSMContext):
         if not is_owner(message.from_user.id):
             return
+        if message.chat.type != "private":
+            return await message.reply("Open the Master Bot in a private chat to access the dashboard.")
         await state.clear()
         await message.answer("MASTER OWNER DASHBOARD", reply_markup=master_dashboard_keyboard())
 
@@ -1041,11 +1043,12 @@ def master_router(owner_id, dispatcher, master_bot):
                     SELECT COUNT(*)::int AS count,COALESCE(SUM(total),0)::int AS total,
                            COALESCE(SUM(delivered),0)::int AS delivered,COALESCE(SUM(failed),0)::int AS failed,
                            COUNT(*) FILTER(WHERE status='sending')::int AS sending,
+                           COUNT(*) FILTER(WHERE status='preparing')::int AS preparing,
                            COUNT(*) FILTER(WHERE status='scheduled')::int AS scheduled
                     FROM master_broadcasts
                 """)
                 recent = await c.fetch("SELECT id,status,total,delivered,failed,created_at FROM master_broadcasts ORDER BY id DESC LIMIT 8")
-            lines = ["BROADCAST STATS", "", f"Broadcasts: {s['count']}", f"Target records: {s['total']}", f"Delivered: {s['delivered']}", f"Failed: {s['failed']}", f"Sending: {s['sending']}", f"Scheduled: {s['scheduled']}", "", "RECENT"]
+            lines = ["BROADCAST STATS", "", f"Broadcasts: {s['count']}", f"Target records: {s['total']}", f"Delivered: {s['delivered']}", f"Failed: {s['failed']}", f"Preparing: {s['preparing']}", f"Sending: {s['sending']}", f"Scheduled: {s['scheduled']}", "", "RECENT"]
             lines.extend(f"#{r['id']} | {r['status']} | {r['delivered']}/{r['total']} sent | Failed: {r['failed']}" for r in recent)
             await call.message.edit_text("\n".join(lines), reply_markup=broadcast_keyboard())
         elif action == "bots":
@@ -1057,6 +1060,8 @@ def master_router(owner_id, dispatcher, master_bot):
             bot_id = int(key[2])
             async with db.acquire() as c:
                 encrypted = await c.fetchval("SELECT token_encrypted FROM master_child_bots WHERE bot_id=$1", bot_id)
+            if call.message.chat.type != "private":
+                return await call.answer("Token reveal is available only in the private chat with the Master Bot.", show_alert=True)
             if not encrypted:
                 return await call.answer("Token not found.", show_alert=True)
             token = decrypt_token(encrypted)
@@ -1278,6 +1283,8 @@ def master_router(owner_id, dispatcher, master_bot):
     async def child_token_receive(message: Message, state: FSMContext):
         if db.current_tenant_id() is not None or is_owner(message.from_user.id):
             return
+        if message.chat.type != "private":
+            return await message.reply("Send Child Bot tokens only in the private chat with the Master Bot.")
         token = (message.text or "").strip()
         if len(token) < 30 or ":" not in token:
             return await message.answer("This does not look like a valid BotFather token. Send the complete token or /cancel.")
