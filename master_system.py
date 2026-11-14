@@ -4,6 +4,7 @@ import io
 import json
 import logging
 import os
+from contextlib import suppress
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
