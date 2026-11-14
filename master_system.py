@@ -281,7 +281,7 @@ async def _bot_records(active_only=False):
 async def _bot_user_ids(bot_id, owner_id, child_bot=None):
     async with db.tenant_context(bot_id, owner_id, child_bot):
         try:
-            return await db.get_all_user_ids()
+            return await db.get_started_user_ids()
         except Exception:
             log.exception("Could not read Child Bot users for %s", bot_id)
             return []
@@ -615,7 +615,7 @@ async def _show_stats(target, page=0):
         try:
             async with db.tenant_context(r["bot_id"], r["owner_id"], child):
                 async with db.acquire() as c:
-                    users = await c.fetch("SELECT user_id,username,first_name,joined_at FROM gard_users ORDER BY joined_at DESC")
+                    users = await c.fetch("SELECT user_id,username,first_name,joined_at FROM gard_users WHERE started_bot=TRUE ORDER BY joined_at DESC")
                     total_users += len(users)
                     for u in users:
                         unique.add(u["user_id"])
@@ -672,7 +672,7 @@ async def _export_users(target, file_type):
         async with db.tenant_context(r["bot_id"], r["owner_id"], child):
             async with db.acquire() as c:
                 try:
-                    users = await c.fetch("SELECT user_id,username,first_name,joined_at,is_blocked FROM gard_users ORDER BY joined_at")
+                    users = await c.fetch("SELECT user_id,username,first_name,joined_at,is_blocked FROM gard_users WHERE started_bot=TRUE ORDER BY joined_at")
                 except Exception:
                     users = []
         for u in users:
