@@ -590,17 +590,17 @@ async def _show_stats(target, page=0):
     active = sum(1 for r in records if r["status"] == "active")
     for r in records:
         child = _child_bots.get(r["bot_id"])
-        async with db.tenant_context(r["bot_id"], r["owner_id"], child):
-            async with db.acquire() as c:
-                try:
+        try:
+            async with db.tenant_context(r["bot_id"], r["owner_id"], child):
+                async with db.acquire() as c:
                     users = await c.fetch("SELECT user_id,username,first_name,joined_at FROM gard_users ORDER BY joined_at DESC")
                     total_users += len(users)
                     for u in users:
                         unique.add(u["user_id"])
                         user_rows.append((r["username"], dict(u)))
             channel_count += len(await _bot_channels(r["bot_id"], r["owner_id"], child))
-                except Exception:
-                    log.exception("Statistics query failed for Child Bot %s", r["bot_id"])
+        except Exception:
+            log.exception("Statistics query failed for Child Bot %s", r["bot_id"])
     user_rows.sort(key=lambda x: x[1]["joined_at"] or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
     async with db.acquire() as c:
         customer_count = await c.fetchval("SELECT COUNT(*) FROM master_customers")
