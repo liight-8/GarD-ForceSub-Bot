@@ -191,6 +191,22 @@ async def init_master_tables():
             )
         """)
         await c.execute("""
+            CREATE TABLE IF NOT EXISTS master_channel_history(
+                id BIGSERIAL PRIMARY KEY,
+                bot_id BIGINT NOT NULL,
+                owner_id BIGINT NOT NULL,
+                bot_username TEXT NOT NULL,
+                feature TEXT NOT NULL,
+                feature_key TEXT NOT NULL DEFAULT '',
+                channel_id BIGINT NOT NULL,
+                channel_name TEXT NOT NULL,
+                channel_link TEXT,
+                connected_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                disconnected_at TIMESTAMPTZ
+            )
+        """)
+        await c.execute("CREATE INDEX IF NOT EXISTS master_channel_history_active_idx ON master_channel_history(bot_id,disconnected_at)")
+        await c.execute("""
             CREATE TABLE IF NOT EXISTS master_activity_logs(
                 id BIGSERIAL PRIMARY KEY,
                 actor_id BIGINT,
@@ -576,6 +592,173 @@ async def _show_customer(target, owner_id):
             [btn("Back", "master:customers")],
         ])
     )
+
+
+async def _bot_channel_records(bot_id, owner_id, child_bot=None):
+    channels = []
+    async with db.tenant_context(bot_id, owner_id, child_bot):
+        async with db.acquire() as c:
+            try:
+                rows = await c.fetch("""
+                    SELECT channel_id,channel_name,invite_link,channel_type,NULL::text AS feature_key,NULL::timestamptz AS added_at
+                    FROM gard_channels
+                """)
+                for row in rows:
+                    channels.append({
+                        "feature": "Strict Entry",
+                        "feature_key": row["channel_type"] or "force",
+                        "channel_id": row["channel_id"],
+                        "channel_name": row["channel_name"],
+                        "channel_link": row["invite_link"],
+                        "added_at": row["added_at"],
+                    })
+            except Exception:
+                pass
+            try:
+                rows = await c.fetch("SELECT channel_id,channel_name,invite_link,added_at FROM gard_request_approval_channels")
+                for row in rows:
+                    channels.append({
+                        "feature": "Request Approval", "feature_key": "",
+                        "channel_id": row["channel_id"], "channel_name": row["channel_name"],
+                        "channel_link": row["invite_link"], "added_at": row["added_at"],
+                    })
+            except Exception:
+                pass
+            try:
+                rows = await c.fetch("SELECT feature,channel_id,channel_name,added_at FROM gard_hourly_feature_channels")
+                for row in rows:
+                    channels.append({
+                        "feature": "Hourly Post", "feature_key": row["feature"],
+                        "channel_id": row["channel_id"], "channel_name": row["channel_name"],
+                        "channel_link": None, "added_at": row["added_at"],
+                    })
+            except Exception:
+                pass
+            try:
+                rows = await c.fetch("SELECT channel_id,channel_name,current_invite_link,added_at FROM gard_link_rotate_channels")
+                for row in rows:
+                    channels.append({
+                        "feature": "Link Rotate", "feature_key": "",
+                        "channel_id": row["channel_id"], "channel_name": row["channel_name"],
+                        "channel_link": row["current_invite_link"], "added_at": row["added_at"],
+                    })
+            except Exception:
+                pass
+    return channels
+
+async def _sync_channel_history():
+    for bot_record in await _bot_records():
+        bot_id = bot_record["bot_id"]
+        live = await _bot_channel_records(bot_id, bot_record["owner_id"], _child_bots.get(bot_id))
+        live_keys = {(x["feature"], x["feature_key"], int(x["channel_id"])) for x in live}
+        async with db.acquire() as c:
+            active = await c.fetch(
+                "SELECT id,feature,feature_key,channel_id FROM master_channel_history WHERE bot_id=$1 AND disconnected_at IS NULL",
+                bot_id
+            )
+            active_keys = {(r["feature"], r["feature_key"], int(r["channel_id"])) for r in active}
+            for channel in live:
+                key = (channel["feature"], channel["feature_key"], int(channel["channel_id"]))
+                existing = await c.fetchval("""
+                    SELECT id FROM master_channel_history
+                    WHERE bot_id=$1 AND feature=$2 AND feature_key=$3 AND channel_id=$4
+                      AND disconnected_at IS NULL
+                    ORDER BY id DESC LIMIT 1
+                """, bot_id, channel["feature"], channel["feature_key"], channel["channel_id"])
+                if existing:
+                    await c.execute("""
+                        UPDATE master_channel_history
+                        SET channel_name=$2,channel_link=$3,owner_id=$4,bot_username=$5
+                        WHERE id=$1
+                    """, existing, channel["channel_name"], channel["channel_link"], bot_record["owner_id"], bot_record["username"])
+                else:
+                    await c.execute("""
+                        INSERT INTO master_channel_history(
+                            bot_id,owner_id,bot_username,feature,feature_key,
+                            channel_id,channel_name,channel_link,connected_at
+                        ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,COALESCE($9,NOW()))
+                    """, bot_id, bot_record["owner_id"], bot_record["username"],
+                         channel["feature"], channel["feature_key"], channel["channel_id"],
+                         channel["channel_name"], channel["channel_link"], channel["added_at"])
+            for old in active:
+                key = (old["feature"], old["feature_key"], int(old["channel_id"]))
+                if key not in live_keys:
+                    await c.execute("UPDATE master_channel_history SET disconnected_at=NOW() WHERE id=$1", old["id"])
+
+async def _show_channel_detail(target, history_id):
+    async with db.acquire() as c:
+        row = await c.fetchrow("SELECT * FROM master_channel_history WHERE id=$1", history_id)
+    if not row:
+        return await target.edit_text("Channel record not found.", reply_markup=kb([[btn("Back", "master:channels")]]))
+    status = "Connected" if row["disconnected_at"] is None else "Disconnected"
+    connected = row["connected_at"].astimezone(IST).strftime("%d %b %Y, %I:%M %p IST")
+    lines = [
+        "CHANNEL DETAILS", "",
+        f"Channel: {row['channel_name']}",
+        f"Channel ID: {row['channel_id']}",
+        f"Feature: {row['feature']}" + (f" ({row['feature_key']})" if row["feature_key"] else ""),
+        f"Child Bot: @{row['bot_username']}",
+        f"Owner Telegram ID: {row['owner_id']}",
+        f"Connected Since: {connected}",
+        f"Status: {status}",
+    ]
+    if row["channel_link"]:
+        lines.extend(["", "Channel Link:", row["channel_link"]])
+    if row["disconnected_at"]:
+        lines.append(f"Disconnected: {row['disconnected_at'].astimezone(IST).strftime('%d %b %Y, %I:%M %p IST')}")
+    rows = []
+    if row["disconnected_at"] is None:
+        rows.append([btn("Disconnect Channel", f"master:channel_disconnect:{history_id}")])
+    rows.append([btn("Back", "master:channels")])
+    await target.edit_text("\n".join(lines), reply_markup=kb(rows))
+
+async def _show_channel_history(target):
+    await _sync_channel_history()
+    async with db.acquire() as c:
+        rows = await c.fetch("""
+            SELECT id,bot_username,feature,channel_name,channel_id,disconnected_at
+            FROM master_channel_history WHERE disconnected_at IS NOT NULL
+            ORDER BY disconnected_at DESC LIMIT 30
+        """)
+    buttons = [[btn(f"@{r['bot_username']} | {r['feature']} | {r['channel_name']}", f"master:channel:{r['id']}")] for r in rows]
+    buttons.append([btn("Back", "master:channels")])
+    await target.edit_text(
+        "CHANNEL HISTORY\n\n" + ("\n".join(f"{r['channel_name']} ({r['channel_id']}) — @{r['bot_username']}" for r in rows) if rows else "No disconnected channel history."),
+        reply_markup=kb(buttons)
+    )
+
+async def _disconnect_channel(history_id):
+    async with db.acquire() as c:
+        row = await c.fetchrow("SELECT * FROM master_channel_history WHERE id=$1 AND disconnected_at IS NULL", history_id)
+    if not row:
+        return False
+    bot_id, owner_id = row["bot_id"], row["owner_id"]
+    child = _child_bots.get(bot_id)
+    async with db.tenant_context(bot_id, owner_id, child):
+        channel_id = row["channel_id"]
+        if row["feature"] == "Strict Entry":
+            if row["feature_key"] == "main":
+                await db.remove_main_channel_link()
+                async with db.acquire() as c:
+                    await c.execute("DELETE FROM gard_channels WHERE channel_id=$1 AND channel_type='main'", channel_id)
+            else:
+                await db.remove_force_channel(channel_id)
+        elif row["feature"] == "Request Approval":
+            await db.remove_request_approval_channel(channel_id)
+        elif row["feature"] == "Hourly Post":
+            await db.remove_hourly_feature_channel(row["feature_key"], channel_id)
+        elif row["feature"] == "Link Rotate":
+            from link_rotate import remove_link_rotate_channel
+            await remove_link_rotate_channel(channel_id)
+        else:
+            return False
+    async with db.acquire() as c:
+        await c.execute("UPDATE master_channel_history SET disconnected_at=NOW() WHERE id=$1", history_id)
+    await _log(_owner_id, "channel_disconnected", {
+        "bot_id": bot_id, "owner_id": owner_id, "feature": row["feature"],
+        "channel_id": channel_id, "channel_name": row["channel_name"]
+    })
+    return True
 
 async def _show_channels(target):
     records = await _bot_records()
