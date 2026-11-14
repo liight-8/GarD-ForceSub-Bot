@@ -24,7 +24,7 @@ from master_system import (
     init_master_system, master_broadcast_worker, stop_all_child_bots
 )
 
-from management_features import feature_router, scheduled_broadcast_worker
+from management_features import feature_router
 from request_approval import request_approval_router, process_request_approval_join
 from hourly_post import hourly_post_router, hourly_post_worker
 from link_rotate import (
@@ -1415,7 +1415,6 @@ async def main():
     await revoke_saved_main_invites(strict=True, legacy_only=True)
 
     runner = await run_http()
-    scheduled_task = asyncio.create_task(scheduled_broadcast_worker(bot))
     master_broadcast_task = asyncio.create_task(master_broadcast_worker(bot))
     hourly_task = asyncio.create_task(hourly_post_worker(bot))
     link_rotate_task = asyncio.create_task(link_rotate_worker(bot))
@@ -1431,13 +1430,10 @@ async def main():
     finally:
         master_broadcast_task.cancel()
         await stop_all_child_bots()
-        scheduled_task.cancel()
         hourly_task.cancel()
         link_rotate_task.cancel()
         with suppress(asyncio.CancelledError):
             await master_broadcast_task
-        with suppress(asyncio.CancelledError):
-            await scheduled_task
         with suppress(asyncio.CancelledError):
             await hourly_task
         with suppress(asyncio.CancelledError):
