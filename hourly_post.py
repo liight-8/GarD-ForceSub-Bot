@@ -53,7 +53,7 @@ def hourly_post_router(bot: Bot, owner_id: int) -> Router:
     router = Router(name="gard-hourly-post-v2")
 
     def is_owner(user_id):
-        return user_id == owner_id or user_id == db.current_owner_id()
+        return (user_id == owner_id or user_id == db.current_owner_id()) and (db.current_tenant_id() is None or db.is_feature_published('hourly_post'))
 
     async def show_home(target):
         await target.edit_text(
