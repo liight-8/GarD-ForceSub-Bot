@@ -58,6 +58,7 @@ FEATURE_TEXT = {
 
 class MasterFlow(StatesGroup):
     child_token = State()
+    customer_search = State()
     support_edit = State()
     broadcast_content = State()
     broadcast_links = State()
@@ -534,7 +535,7 @@ async def _show_customers(target):
             ORDER BY bot_count DESC,c.created_at DESC LIMIT 30
         """)
     buttons = [[btn(f"{r['owner_id']} | {r['bot_count']}/{r['max_bots']} bots", f"master:customer:{r['owner_id']}")] for r in rows]
-    buttons.extend([[btn("Customer Support Settings", "master:support")], [btn("Back", "master:dashboard")]])
+    buttons.extend([[btn("Search Customer by ID", "master:customer_search")], [btn("Customer Support Settings", "master:support")], [btn("Back", "master:dashboard")]])
     text = "CUSTOMERS\n\n" + ("\n".join(f"ID: {r['owner_id']} | @{r['username'] or 'No username'} | Bots: {r['bot_count']}/{r['max_bots']}" for r in rows) if rows else "No customers yet.")
     await target.edit_text(text, reply_markup=kb(buttons))
 
@@ -588,6 +589,7 @@ async def _show_stats(target, page=0):
     total_users = 0
     unique = set()
     channel_count = 0
+    feature_usage = {name: 0 for name in ("Strict Entry", "Link Rotate", "Hourly Post", "Request Approval")}
     user_rows = []
     active = sum(1 for r in records if r["status"] == "active")
     for r in records:
@@ -600,7 +602,12 @@ async def _show_stats(target, page=0):
                     for u in users:
                         unique.add(u["user_id"])
                         user_rows.append((r["username"], dict(u)))
-            channel_count += len(await _bot_channels(r["bot_id"], r["owner_id"], child))
+            channels = await _bot_channels(r["bot_id"], r["owner_id"], child)
+            channel_count += len(channels)
+            for item in channels:
+                for feature_name in feature_usage:
+                    if f"— {feature_name}" in item:
+                        feature_usage[feature_name] += 1
         except Exception:
             log.exception("Statistics query failed for Child Bot %s", r["bot_id"])
     user_rows.sort(key=lambda x: x[1]["joined_at"] or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
@@ -615,7 +622,9 @@ async def _show_stats(target, page=0):
         f"Inactive/Error Bots: {len(records)-active}",
         f"Global Unique Users: {len(unique)}",
         f"Total Bot-Member Records: {total_users}",
-        f"Connected Strict Entry Channels: {channel_count}",
+        f"Connected Channels: {channel_count}",
+        "Configured Channels by Feature:",
+        *[f"  {name}: {count}" for name, count in feature_usage.items()],
         f"Broadcast Jobs: {broadcast['jobs']}",
         f"Broadcast Delivered: {broadcast['delivered']}",
         f"Broadcast Failed: {broadcast['failed']}",
@@ -631,6 +640,7 @@ async def _show_stats(target, page=0):
         nav.append(btn("Next", f"master:users:{page+1}"))
     rows = [nav] if nav else []
     rows.extend([
+        [btn("All Users", "master:users:0")],
         [btn("Download CSV", "master:export:csv"), btn("Download Excel", "master:export:xlsx")],
         [btn("Back", "master:dashboard")],
     ])
@@ -1061,6 +1071,10 @@ def master_router(owner_id, dispatcher, master_bot):
                 """, owner, 1 if direction == "+" else -1)
             await _log(call.from_user.id, "customer_bot_limit_changed", {"customer_id": owner, "direction": direction})
             await _show_customer(call.message, owner)
+        elif action == "customer_search":
+            await state.clear()
+            await state.set_state(MasterFlow.customer_search)
+            await call.message.edit_text("CUSTOMER SEARCH\n\nSend the customer's Telegram User ID.", reply_markup=kb([[btn("Back", "master:customers")]]))
         elif action == "support":
             support = await get_setting("customer_support")
             await call.message.edit_text(f"CUSTOMER SUPPORT SETTINGS\n\nCurrent instructions:\n\n{support}", reply_markup=kb([
@@ -1183,6 +1197,17 @@ def master_router(owner_id, dispatcher, master_bot):
             "Review the content above. Confirm to queue this broadcast. Each Child Bot will send to its own users; duplicate users across multiple Child Bots will receive one message from each selected bot.",
             reply_markup=kb([[btn("Confirm Broadcast", "master:broadcast_confirm"), btn("Cancel", "master:broadcast")]])
         )
+
+    @router.message(MasterFlow.customer_search)
+    async def customer_search_receive(message: Message, state: FSMContext):
+        if not is_owner(message.from_user.id):
+            return
+        try:
+            customer_id = int((message.text or "").strip())
+        except ValueError:
+            return await message.answer("Send a valid numeric Telegram User ID.")
+        await state.clear()
+        await _show_customer(message, customer_id)
 
     @router.message(MasterFlow.support_edit)
     async def support_edit_save(message: Message, state: FSMContext):
