@@ -1,7 +1,11 @@
 import os
+import sys
+from pathlib import Path
 from datetime import datetime, timezone
 
 from cryptography.fernet import Fernet
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 os.environ["CHILD_BOT_ENCRYPTION_KEY"] = Fernet.generate_key().decode()
 
