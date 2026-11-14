@@ -199,7 +199,7 @@ def feature_router(bot: Bot, owner_id: int) -> Router:
 
     @router.callback_query(F.data == "broadcast_scheduled")
     async def broadcast_scheduled(call: CallbackQuery):
-        if not owner(call.from_user.id):
+        if db.current_tenant_id() is not None or not owner(call.from_user.id):
             return await call.answer("Access denied", show_alert=True)
         posts = await db.get_scheduled_posts(10)
         if not posts:
@@ -213,7 +213,7 @@ def feature_router(bot: Bot, owner_id: int) -> Router:
 
     @router.callback_query(F.data == "broadcast_schedule_new")
     async def broadcast_schedule_new(call: CallbackQuery, state: FSMContext):
-        if not owner(call.from_user.id):
+        if db.current_tenant_id() is not None or not owner(call.from_user.id):
             return await call.answer("Access denied", show_alert=True)
         await state.clear()
         await state.set_state(FeatureFlow.schedule_content)
@@ -232,7 +232,7 @@ def feature_router(bot: Bot, owner_id: int) -> Router:
 
     @router.message(FeatureFlow.schedule_content)
     async def schedule_content(message: Message, state: FSMContext):
-        if not owner(message.from_user.id):
+        if db.current_tenant_id() is not None or not owner(message.from_user.id):
             return
         if message.content_type not in ("text", "photo", "video", "document", "audio"):
             return await message.answer("Unsupported content. Send text, photo, video, document or audio. GIF is not supported.")
@@ -251,7 +251,7 @@ def feature_router(bot: Bot, owner_id: int) -> Router:
 
     @router.message(FeatureFlow.schedule_links)
     async def schedule_links(message: Message, state: FSMContext):
-        if not owner(message.from_user.id):
+        if db.current_tenant_id() is not None or not owner(message.from_user.id):
             return
         raw = (message.text or "").strip()
         links = []
@@ -279,7 +279,7 @@ def feature_router(bot: Bot, owner_id: int) -> Router:
 
     @router.message(FeatureFlow.schedule_time)
     async def schedule_time(message: Message, state: FSMContext):
-        if not owner(message.from_user.id):
+        if db.current_tenant_id() is not None or not owner(message.from_user.id):
             return
         try:
             local = datetime.strptime((message.text or "").strip(), "%Y-%m-%d %H:%M").replace(tzinfo=IST)
@@ -301,7 +301,7 @@ def feature_router(bot: Bot, owner_id: int) -> Router:
 
     @router.callback_query(F.data.startswith("broadcast_cancel:"))
     async def broadcast_cancel_scheduled(call: CallbackQuery):
-        if not owner(call.from_user.id):
+        if db.current_tenant_id() is not None or not owner(call.from_user.id):
             return await call.answer("Access denied", show_alert=True)
         try:
             post_id = int(call.data.split(":", 1)[1])
@@ -317,7 +317,7 @@ def feature_router(bot: Bot, owner_id: int) -> Router:
 
     @router.callback_query(F.data == "broadcast_history")
     async def broadcast_history(call: CallbackQuery):
-        if not owner(call.from_user.id):
+        if db.current_tenant_id() is not None or not owner(call.from_user.id):
             return await call.answer("Access denied", show_alert=True)
         posts = await db.get_broadcast_history(10)
         if not posts:
@@ -327,7 +327,7 @@ def feature_router(bot: Bot, owner_id: int) -> Router:
 
     @router.callback_query(F.data.startswith("broadcast_history:"))
     async def broadcast_history_item(call: CallbackQuery):
-        if not owner(call.from_user.id):
+        if db.current_tenant_id() is not None or not owner(call.from_user.id):
             return await call.answer("Access denied", show_alert=True)
         try:
             post_id = int(call.data.split(":", 1)[1])
@@ -345,7 +345,7 @@ def feature_router(bot: Bot, owner_id: int) -> Router:
 
     @router.callback_query(F.data == "broadcast_stats")
     async def broadcast_stats(call: CallbackQuery):
-        if not owner(call.from_user.id):
+        if db.current_tenant_id() is not None or not owner(call.from_user.id):
             return await call.answer("Access denied", show_alert=True)
         s = await db.get_broadcast_overview()
         await call.message.edit_text(
