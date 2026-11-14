@@ -38,8 +38,9 @@ Configure these variables in Render:
 - BOT_TOKEN
 - OWNER_ID
 - DATABASE_URL
+- CHILD_BOT_ENCRYPTION_KEY (Fernet key used to encrypt Child Bot tokens at rest)
 
-Never upload real credentials to GitHub.
+Never upload real credentials to GitHub. Generate a Fernet key for CHILD_BOT_ENCRYPTION_KEY and keep it only in Render environment variables or a local secret store.
 
 ## Deploy on Render
 
