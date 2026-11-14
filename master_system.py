@@ -598,7 +598,7 @@ async def _show_stats(target, page=0):
                     for u in users:
                         unique.add(u["user_id"])
                         user_rows.append((r["username"], dict(u)))
-                    channel_count += await c.fetchval("SELECT COUNT(*) FROM gard_channels") if await c.fetchval("SELECT to_regclass('gard_channels') IS NOT NULL") else 0
+            channel_count += len(await _bot_channels(r["bot_id"], r["owner_id"], child))
                 except Exception:
                     log.exception("Statistics query failed for Child Bot %s", r["bot_id"])
     user_rows.sort(key=lambda x: x[1]["joined_at"] or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
@@ -731,13 +731,12 @@ async def _prepare_broadcast_targets(job_id, bot_ids):
         if total == 0:
             await c.execute("UPDATE master_broadcasts SET status='completed',finished_at=NOW() WHERE id=$1", job_id)
 
-async def _download_input(master_bot, file_id, filename):
+async def _download_bytes(master_bot, file_id):
     telegram_file = await master_bot.get_file(file_id)
     stream = await master_bot.download_file(telegram_file.file_path)
-    data = stream.getvalue() if hasattr(stream, "getvalue") else bytes(stream)
-    return BufferedInputFile(data, filename=filename or "broadcast.bin")
+    return stream.getvalue() if hasattr(stream, "getvalue") else bytes(stream)
 
-async def _send_payload(child, user_id, content, links, master_bot):
+async def _send_payload(child, user_id, content, links, master_bot, file_bytes=None):
     rows = []
     for i in range(0, len(links), 2):
         rows.append([InlineKeyboardButton(text=x[0], url=x[1]) for x in links[i:i+2]])
@@ -747,7 +746,9 @@ async def _send_payload(child, user_id, content, links, master_bot):
     kind = content.get("type")
     if kind == "text":
         return await child.send_message(user_id, content.get("text",""), entities=entities or None, reply_markup=markup)
-    file = await _download_input(master_bot, content["file_id"], content.get("file_name"))
+    if file_bytes is None:
+        file_bytes = await _download_bytes(master_bot, content["file_id"])
+    file = BufferedInputFile(file_bytes, filename=content.get("file_name") or "broadcast.bin")
     caption = content.get("caption")
     common = {"caption": caption, "caption_entities": caption_entities or None, "reply_markup": markup}
     if kind == "photo":
@@ -789,12 +790,13 @@ async def _process_target(target_row):
     failed = target_row["failed"]
     index = target_row["next_index"]
     async with db.tenant_context(bot_id, record["owner_id"], child):
+        file_bytes = await _download_bytes(_master_bot, content["file_id"]) if content.get("file_id") else None
         for pos in range(index, len(recipients)):
             user_id = int(recipients[pos])
             attempt = 0
             while True:
                 try:
-                    await _send_payload(child, user_id, content, links, _master_bot)
+                    await _send_payload(child, user_id, content, links, _master_bot, file_bytes)
                     delivered += 1
                     break
                 except TelegramRetryAfter as exc:
@@ -910,6 +912,7 @@ def master_router(owner_id, dispatcher, master_bot):
         elif action == "back":
             await call.message.edit_text("OWNER PANEL", reply_markup=owner_main_keyboard())
         elif action == "broadcast":
+            await state.clear()
             await call.message.edit_text("BROADCAST\n\nChoose a new or scheduled broadcast, then select the audience.", reply_markup=broadcast_keyboard())
         elif action == "broadcast_new":
             await state.clear()
