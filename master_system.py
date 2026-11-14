@@ -1444,6 +1444,9 @@ def master_router(owner_id, dispatcher, master_bot):
     async def broadcast_content_receive(message: Message, state: FSMContext):
         if not is_owner(message.from_user.id):
             return
+        if (message.text or "").strip().lower() == "/cancel":
+            await state.clear()
+            return await message.answer("Broadcast cancelled.", reply_markup=master_dashboard_keyboard())
         try:
             content = _broadcast_content(message)
         except ValueError as exc:
@@ -1462,6 +1465,9 @@ def master_router(owner_id, dispatcher, master_bot):
     async def broadcast_links_receive(message: Message, state: FSMContext):
         if not is_owner(message.from_user.id):
             return
+        if (message.text or "").strip().lower() == "/cancel":
+            await state.clear()
+            return await message.answer("Broadcast cancelled.", reply_markup=master_dashboard_keyboard())
         raw = (message.text or "").strip()
         links = []
         if raw.upper() != "SKIP":
@@ -1487,6 +1493,9 @@ def master_router(owner_id, dispatcher, master_bot):
     async def broadcast_time_receive(message: Message, state: FSMContext):
         if not is_owner(message.from_user.id):
             return
+        if (message.text or "").strip().lower() == "/cancel":
+            await state.clear()
+            return await message.answer("Broadcast cancelled.", reply_markup=master_dashboard_keyboard())
         try:
             local = datetime.strptime((message.text or "").strip(), "%Y-%m-%d %H:%M").replace(tzinfo=IST)
         except ValueError:
@@ -1525,6 +1534,9 @@ def master_router(owner_id, dispatcher, master_bot):
     async def customer_search_receive(message: Message, state: FSMContext):
         if not is_owner(message.from_user.id):
             return
+        if (message.text or "").strip().lower() == "/cancel":
+            await state.clear()
+            return await message.answer("Customer search cancelled.", reply_markup=master_dashboard_keyboard())
         try:
             customer_id = int((message.text or "").strip())
         except ValueError:
@@ -1557,6 +1569,9 @@ def master_router(owner_id, dispatcher, master_bot):
     async def support_edit_save(message: Message, state: FSMContext):
         if not is_owner(message.from_user.id):
             return
+        if (message.text or "").strip().lower() == "/cancel":
+            await state.clear()
+            return await message.answer("Customer Support edit cancelled.", reply_markup=master_dashboard_keyboard())
         if not message.text:
             return await message.answer("Please send the support instructions as text.")
         await set_setting("customer_support", message.text[:3500])
