@@ -851,7 +851,7 @@ async def _show_stats(target, page=0):
         f"Total Customers: {customer_count}",
         f"Total Child Bots: {len(records)}",
         f"Active Bots: {active}",
-        f"Inactive/Error Bots: {len(records)-active}",
+        f"Suspended/Inactive Bots: {len(records)-active}",
         f"Global Unique Users: {len(unique)}",
         f"Total Bot-Member Records: {total_users}",
         f"Connected Channels: {channel_count}",
@@ -1283,7 +1283,20 @@ def master_router(owner_id, dispatcher, master_bot):
                     FROM master_broadcasts
                 """)
                 recent = await c.fetch("SELECT id,status,total,delivered,failed,created_at FROM master_broadcasts ORDER BY id DESC LIMIT 8")
-            lines = ["BROADCAST STATS", "", f"Broadcasts: {s['count']}", f"Target records: {s['total']}", f"Delivered: {s['delivered']}", f"Failed: {s['failed']}", f"Preparing: {s['preparing']}", f"Sending: {s['sending']}", f"Scheduled: {s['scheduled']}", "", "RECENT"]
+                by_bot = await c.fetch("""
+                    SELECT b.username,t.bot_id,
+                           COUNT(*)::int AS jobs,
+                           COALESCE(SUM(t.delivered),0)::int AS delivered,
+                           COALESCE(SUM(t.failed),0)::int AS failed
+                    FROM master_broadcast_targets t
+                    JOIN master_child_bots b ON b.bot_id=t.bot_id
+                    GROUP BY b.username,t.bot_id
+                    ORDER BY delivered DESC
+                    LIMIT 10
+                """)
+            lines = ["BROADCAST STATS", "", f"Broadcasts: {s['count']}", f"Target records: {s['total']}", f"Delivered: {s['delivered']}", f"Failed: {s['failed']}", f"Preparing: {s['preparing']}", f"Sending: {s['sending']}", f"Scheduled: {s['scheduled']}", "", "BY CHILD BOT"]
+            lines.extend(f"@{r['username']} | Jobs: {r['jobs']} | Sent: {r['delivered']} | Failed: {r['failed']}" for r in by_bot)
+            lines.extend(["", "RECENT"])
             lines.extend(f"#{r['id']} | {r['status']} | {r['delivered']}/{r['total']} sent | Failed: {r['failed']}" for r in recent)
             await call.message.edit_text("\n".join(lines), reply_markup=broadcast_keyboard())
         elif action == "bots":
