@@ -410,6 +410,9 @@ def _is_master_owner(user_id):
 async def master_start(message: Message, state: FSMContext = None):
     if db.current_tenant_id() is not None or _is_master_owner(message.from_user.id):
         return False
+    if message.chat.type != "private":
+        await message.reply("Open the Master Bot in a private chat to browse features or create a Child Bot.")
+        return True
     if state:
         await state.clear()
     features = await get_published_features()
