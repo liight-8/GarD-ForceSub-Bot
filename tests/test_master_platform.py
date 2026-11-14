@@ -68,6 +68,7 @@ def test_child_bot_database_isolation():
     async def run():
         try:
             await db.init_db()
+            await master_system.init_master_tables()
             await db.save_user(910001, "master_user", "Master", started=True)
             await db.save_user(910002, "join_request_only", "Request", started=False)
             await db.ensure_tenant_schema(910000001, 910003)
