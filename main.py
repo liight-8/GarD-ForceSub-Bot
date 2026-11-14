@@ -1181,193 +1181,27 @@ async def instructions_view(callback: CallbackQuery):
 async def broadcast_start(callback: CallbackQuery, state: FSMContext):
     if not is_owner(callback.from_user.id):
         return await callback.answer("Access denied", show_alert=True)
-    if db.current_tenant_id() is not None:
-        return await callback.answer("Broadcast is reserved for the Main Owner.", show_alert=True)
-
     await state.clear()
-    await state.set_state(Flow.broadcast_content)
-
     await callback.message.edit_text(
-        "NEW BROADCAST — CONTENT\n\n"
-        "Send one message to share with registered users. Supported: text, photo, video, document or audio. GIF is not supported.\n\n"
-        "Next, add optional URL buttons. GarD will show a preview and ask you to confirm before sending anything.",
-        reply_markup=back_keyboard("owner_broadcast")
+        "Broadcast has moved to the Master Owner Dashboard. Use /Bot.",
+        reply_markup=back_keyboard("owner_back")
     )
-
     await callback.answer()
 
 
 @dp.message(Flow.broadcast_content)
-async def broadcast_content(message: Message, state: FSMContext):
-    if not is_owner(message.from_user.id):
-        return
-    if db.current_tenant_id() is not None:
-        return await message.answer("Broadcast is reserved for the Main Owner.")
-
-    if message.content_type not in ("text", "photo", "video", "document", "audio"):
-        return await message.answer("Unsupported content. Send text, photo, video, document or audio. GIF is not supported.")
-
-    await state.update_data(
-        source_chat=message.chat.id,
-        source_message=message.message_id
-    )
-
-    await state.set_state(Flow.broadcast_links)
-
-    await message.answer(
-        "OPTIONAL URL BUTTONS\n\n"
-        "Add one button per line using this format:\n"
-        "Button text | https://example.com\n\n"
-        "Use HTTPS links only. Maximum 8 buttons. Send SKIP if you do not need buttons. A preview will appear before confirmation."
-    )
-
-
 @dp.message(Flow.broadcast_links)
-async def broadcast_links(message: Message, state: FSMContext):
-    if not is_owner(message.from_user.id):
-        return
-    if db.current_tenant_id() is not None:
-        return await message.answer("Broadcast is reserved for the Main Owner.")
-
-    raw = (message.text or "").strip()
-    links = []
-
-    if raw.upper() != "SKIP":
-        for line in raw.splitlines():
-            if "|" not in line:
-                return await message.answer(
-                    "Invalid format. Use: Button text | https://example.com"
-                )
-
-            label, url = [
-                part.strip()
-                for part in line.split("|", 1)
-            ]
-
-            if not label or not url.startswith("https://"):
-                return await message.answer(
-                    "Each line needs button text and a valid HTTPS URL."
-                )
-
-            links.append((label[:60], url))
-
-        if len(links) > 8:
-            return await message.answer(
-                "Maximum 8 URL buttons."
-            )
-
-    data = await state.get_data()
-
-    await state.update_data(links=links)
-    await state.set_state(Flow.broadcast_confirm)
-
-    await db.current_bot(bot).copy_message(
-        message.chat.id,
-        data["source_chat"],
-        data["source_message"]
-    )
-
-    await message.answer(
-        "Broadcast preview above. Confirm to send to all active users.",
-        reply_markup=broadcast_confirm_keyboard()
-    )
+async def legacy_broadcast_message(message: Message, state: FSMContext):
+    await state.clear()
+    await message.answer("Broadcast has moved to the Master Owner Dashboard. Use /Bot.")
 
 
-@dp.callback_query(F.data == "broadcast_cancel")
-async def broadcast_cancel(callback: CallbackQuery, state: FSMContext):
+@dp.callback_query(F.data.in_({"broadcast_cancel", "broadcast_confirm"}))
+async def legacy_broadcast_callback(callback: CallbackQuery, state: FSMContext):
     if not is_owner(callback.from_user.id):
         return await callback.answer("Access denied", show_alert=True)
-    if db.current_tenant_id() is not None:
-        return await callback.answer("Broadcast is reserved for the Main Owner.", show_alert=True)
-
     await state.clear()
-
-    await callback.message.edit_text(
-        "Broadcast cancelled.",
-        reply_markup=broadcast_keyboard()
-    )
-
-    await callback.answer()
-
-
-@dp.callback_query(F.data == "broadcast_confirm")
-async def broadcast_confirm(callback: CallbackQuery, state: FSMContext):
-    if not is_owner(callback.from_user.id):
-        return await callback.answer("Access denied", show_alert=True)
-    if db.current_tenant_id() is not None:
-        return await callback.answer("Broadcast is reserved for the Main Owner.", show_alert=True)
-
-    data = await state.get_data()
-
-    if not data.get("source_message"):
-        return await callback.answer(
-            "Broadcast draft expired. Start again.",
-            show_alert=True
-        )
-
-    user_ids = await db.get_all_user_ids()
-
-    success = 0
-    failed = 0
-
-    links = data.get("links", [])
-    markup = None
-
-    if links:
-        rows = []
-
-        for i in range(0, len(links), 2):
-            rows.append([
-                InlineKeyboardButton(text=label, url=url)
-                for label, url in links[i:i + 2]
-            ])
-
-        markup = InlineKeyboardMarkup(inline_keyboard=rows)
-
-    await callback.message.edit_text(
-        "Broadcast is being sent..."
-    )
-
-    for user_id in user_ids:
-        try:
-            await db.current_bot(bot).copy_message(
-                user_id,
-                data["source_chat"],
-                data["source_message"],
-                reply_markup=markup
-            )
-
-            success += 1
-            await asyncio.sleep(0.05)
-
-        except TelegramForbiddenError:
-            failed += 1
-            await db.mark_user_blocked(user_id)
-
-        except Exception:
-            failed += 1
-            log.exception(
-                "Broadcast failed for user %s",
-                user_id
-            )
-
-    await db.record_broadcast(
-        len(user_ids),
-        success,
-        failed
-    )
-
-    await state.clear()
-
-    await callback.message.edit_text(
-        f"Broadcast completed.\n\n"
-        f"Total: {len(user_ids)}\n"
-        f"Delivered: {success}\n"
-        f"Failed: {failed}",
-        reply_markup=broadcast_keyboard()
-    )
-
-    await callback.answer()
+    await callback.answer("Broadcast has moved to /Bot.", show_alert=True)
 
 
 # HTTP HEALTH CHECK FOR RENDER
