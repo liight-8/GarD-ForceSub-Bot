@@ -257,7 +257,16 @@ async def set_setting(key, value):
 
 async def get_published_features():
     async with db.acquire() as c:
-        rows = await c.fetch("SELECT slug,title FROM master_features WHERE is_published=TRUE ORDER BY title")
+        rows = await c.fetch("""
+            SELECT slug,title FROM master_features WHERE is_published=TRUE
+            ORDER BY CASE slug
+                WHEN 'strict_entry' THEN 1
+                WHEN 'link_rotate' THEN 2
+                WHEN 'hourly_post' THEN 3
+                WHEN 'request_approval' THEN 4
+                WHEN 'statistics' THEN 5
+                ELSE 99 END, title
+        """)
         return [dict(r) for r in rows]
 
 async def _bot_records(active_only=False):
@@ -706,7 +715,17 @@ def _broadcast_content(message):
             if attr == "photo":
                 value = value[-1]
             content["file_id"] = value.file_id
-            content["file_name"] = getattr(value, "file_name", None) or f"broadcast.{attr}"
+            filename = getattr(value, "file_name", None)
+            if not filename:
+                extensions = {
+                    "photo": ".jpg", "video": ".mp4", "animation": ".mp4",
+                    "audio": ".mp3", "voice": ".ogg", "sticker": (
+                        ".webm" if getattr(value, "is_video", False) else
+                        ".tgs" if getattr(value, "is_animated", False) else ".webp"
+                    ),
+                }
+                filename = "broadcast" + extensions.get(attr, ".bin")
+            content["file_name"] = filename
             content["emoji"] = getattr(value, "emoji", None)
             break
     if not content.get("text") and not content.get("file_id"):
