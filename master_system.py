@@ -1217,7 +1217,12 @@ def master_router(owner_id, dispatcher, master_bot):
         if not r:
             return await message.answer("Customer not found.", reply_markup=kb([[btn("Back", "master:customers")]]))
         await message.answer(
-            f"CUSTOMER PROFILE\\n\\nTelegram ID: {r['owner_id']}\\nUsername: @{r['username'] or 'No username'}\\nChild Bots: {r['bot_count']}\\nBot Limit: {r['max_bots']}\\nCreated: {r['created_at'].astimezone(IST).strftime('%d %b %Y')}",
+            "CUSTOMER PROFILE\\n\\n"
+            f"Telegram ID: {r['owner_id']}\\n"
+            f"Username: @{r['username'] or 'No username'}\\n"
+            f"Child Bots: {r['bot_count']}\\n"
+            f"Bot Limit: {r['max_bots']}\\n"
+            f"Created: {r['created_at'].astimezone(IST).strftime('%d %b %Y')}",
             reply_markup=kb([
                 [btn("Increase Limit +1", f"master:limit:+:{customer_id}"), btn("Decrease Limit -1", f"master:limit:-:{customer_id}")],
                 [btn("Customer Support Settings", "master:support")],
