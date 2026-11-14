@@ -298,7 +298,7 @@ async def render_user_post(user_id):
 async def start_handler(message: Message, state: FSMContext):
     await state.clear()
     user = message.from_user
-    await db.save_user(user.id, user.username, user.first_name)
+    await db.save_user(user.id, user.username, user.first_name, started=True)
 
     if is_owner(user.id):
         if db.current_tenant_id() is not None:
