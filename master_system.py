@@ -405,7 +405,7 @@ async def _show_feature_page(target, user_id, slug):
     await target.edit_text(
         body,
         reply_markup=kb([
-            [btn("Language - 🇮🇳" if lang == "en" else "Language - 🇬🇧", f"catalog:language:{slug}")],
+            [btn("Language - 🇬🇧" if lang == "en" else "Language - 🇮🇳", f"catalog:language:{slug}")],
             [btn("Back", "catalog:home")],
         ])
     )
@@ -456,16 +456,16 @@ async def _bot_channels(bot_id, owner_id, child_bot):
     async with db.tenant_context(bot_id, owner_id, child_bot):
         async with db.acquire() as c:
             queries = [
-                ("SELECT channel_id,channel_name FROM gard_channels", "Strict Entry"),
-                ("SELECT channel_id,channel_name FROM gard_request_approval_channels", "Request Approval"),
-                ("SELECT channel_id,channel_name FROM gard_hourly_feature_channels", "Hourly Post"),
-                ("SELECT channel_id,channel_name FROM gard_link_rotate_channels", "Link Rotate"),
+                ("SELECT channel_id,channel_name,invite_link AS channel_link FROM gard_channels", "Strict Entry"),
+                ("SELECT channel_id,channel_name,invite_link AS channel_link FROM gard_request_approval_channels", "Request Approval"),
+                ("SELECT channel_id,channel_name,NULL::text AS channel_link FROM gard_hourly_feature_channels", "Hourly Post"),
+                ("SELECT channel_id,channel_name,current_invite_link AS channel_link FROM gard_link_rotate_channels", "Link Rotate"),
             ]
             for query, feature in queries:
                 try:
                     rows = await c.fetch(query)
                     for row in rows:
-                        names.append(f"{row['channel_name']} ({row['channel_id']}) — {feature}")
+                        names.append(f"{row['channel_name']} ({row['channel_id']}) — {feature}" + (f"\n{row['channel_link']}" if row.get("channel_link") else ""))
                 except Exception:
                     pass
     return names
@@ -861,8 +861,8 @@ async def master_broadcast_worker(master_bot):
             async with db.acquire() as c:
                 due = await c.fetch("""
                     SELECT id,target_bot_ids FROM master_broadcasts
-                    WHERE status='scheduled' AND scheduled_at<=NOW()
-                    ORDER BY scheduled_at LIMIT 5 FOR UPDATE SKIP LOCKED
+                    WHERE (status='scheduled' AND scheduled_at<=NOW()) OR status='preparing'
+                    ORDER BY scheduled_at NULLS FIRST LIMIT 5 FOR UPDATE SKIP LOCKED
                 """)
                 for item in due:
                     ids = item["target_bot_ids"] if isinstance(item["target_bot_ids"], list) else json.loads(item["target_bot_ids"])
@@ -892,7 +892,7 @@ def master_router(owner_id, dispatcher, master_bot):
     def is_owner(user_id):
         return _is_master_owner(user_id)
 
-    @router.message(Command("Bot"))
+    @router.message(Command("bot", ignore_case=True))
     async def master_command(message: Message, state: FSMContext):
         if not is_owner(message.from_user.id):
             return
@@ -971,6 +971,22 @@ def master_router(owner_id, dispatcher, master_bot):
             if not ids:
                 return await call.answer("Select at least one active Child Bot.", show_alert=True)
             await _begin_broadcast_content(state, call.message, bool(data.get("broadcast_scheduled", False)), ids)
+        elif action == "broadcast_confirm":
+            data = await state.get_data()
+            content = data.get("broadcast_content")
+            bot_ids = data.get("broadcast_bot_ids", [])
+            if not content or not bot_ids:
+                return await call.answer("Broadcast draft expired. Start again.", show_alert=True)
+            scheduled_at = None
+            if data.get("broadcast_scheduled_at"):
+                scheduled_at = datetime.fromisoformat(data["broadcast_scheduled_at"])
+            job_id = await _create_broadcast_job(content, data.get("broadcast_links", []), bot_ids, scheduled_at)
+            await state.clear()
+            await _log(call.from_user.id, "broadcast_created", {"broadcast_id": job_id, "bot_ids": bot_ids, "scheduled_at": scheduled_at.isoformat() if scheduled_at else None})
+            await call.message.edit_text(
+                f"Broadcast #{job_id} scheduled for {scheduled_at.astimezone(IST).strftime('%d %b %Y, %I:%M %p IST')}." if scheduled_at else f"Broadcast #{job_id} queued. Delivery will run in batches with automatic rate-limit recovery.",
+                reply_markup=broadcast_keyboard()
+            )
         elif action == "broadcast_stats":
             async with db.acquire() as c:
                 s = await c.fetchrow("""
@@ -1089,6 +1105,78 @@ def master_router(owner_id, dispatcher, master_bot):
             await call.answer()
             return
         await call.answer()
+
+
+    @router.message(MasterFlow.broadcast_content)
+    async def broadcast_content_receive(message: Message, state: FSMContext):
+        if not is_owner(message.from_user.id):
+            return
+        try:
+            content = _broadcast_content(message)
+        except ValueError as exc:
+            return await message.answer(str(exc))
+        await state.update_data(
+            broadcast_content=content,
+            broadcast_source_chat=message.chat.id,
+            broadcast_source_message=message.message_id
+        )
+        await state.set_state(MasterFlow.broadcast_links)
+        await message.answer(
+            "OPTIONAL INLINE BUTTONS\n\nAdd one button per line using:\nButton label | https://example.com\n\nUse HTTPS links only. Maximum 8 buttons. Send SKIP if no buttons are needed."
+        )
+
+    @router.message(MasterFlow.broadcast_links)
+    async def broadcast_links_receive(message: Message, state: FSMContext):
+        if not is_owner(message.from_user.id):
+            return
+        raw = (message.text or "").strip()
+        links = []
+        if raw.upper() != "SKIP":
+            for line in raw.splitlines():
+                if "|" not in line:
+                    return await message.answer("Use this format: Button label | https://example.com")
+                label, url = [part.strip() for part in line.split("|", 1)]
+                if not label or not url.startswith("https://"):
+                    return await message.answer("Each button needs a label and an HTTPS URL.")
+                links.append([label[:60], url])
+            if len(links) > 8:
+                return await message.answer("Maximum 8 inline buttons.")
+        await state.update_data(broadcast_links=links)
+        data = await state.get_data()
+        if data.get("broadcast_scheduled"):
+            await state.set_state(MasterFlow.broadcast_time)
+            return await message.answer(
+                "SCHEDULE DATE & TIME\n\nEnter a future date and time in India Standard Time (IST).\nFormat: YYYY-MM-DD HH:MM\nExample: 2026-11-20 18:30"
+            )
+        await _show_broadcast_preview(message, state)
+
+    @router.message(MasterFlow.broadcast_time)
+    async def broadcast_time_receive(message: Message, state: FSMContext):
+        if not is_owner(message.from_user.id):
+            return
+        try:
+            local = datetime.strptime((message.text or "").strip(), "%Y-%m-%d %H:%M").replace(tzinfo=IST)
+        except ValueError:
+            return await message.answer("Invalid format. Use YYYY-MM-DD HH:MM in IST.")
+        if local <= datetime.now(IST):
+            return await message.answer("Schedule time must be in the future.")
+        await state.update_data(broadcast_scheduled_at=local.astimezone(timezone.utc).isoformat())
+        await _show_broadcast_preview(message, state)
+
+    async def _show_broadcast_preview(message, state):
+        data = await state.get_data()
+        try:
+            await _master_bot.copy_message(
+                message.chat.id,
+                data["broadcast_source_chat"],
+                data["broadcast_source_message"]
+            )
+        except Exception:
+            log.exception("Could not create broadcast preview")
+        await message.answer(
+            "Review the content above. Confirm to queue this broadcast. Each Child Bot will send to its own users; duplicate users across multiple Child Bots will receive one message from each selected bot.",
+            reply_markup=kb([[btn("Confirm Broadcast", "master:broadcast_confirm"), btn("Cancel", "master:broadcast")]])
+        )
 
     @router.message(MasterFlow.support_edit)
     async def support_edit_save(message: Message, state: FSMContext):
