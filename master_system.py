@@ -1571,6 +1571,9 @@ def master_router(owner_id, dispatcher, master_bot):
         if message.chat.type != "private":
             return await message.reply("Send Child Bot tokens only in the private chat with the Master Bot.")
         token = (message.text or "").strip()
+        if token.lower() == "/cancel":
+            await state.clear()
+            return await _catalog_page(message, message.from_user.id)
         if len(token) < 30 or ":" not in token:
             return await message.answer("This does not look like a valid BotFather token. Send the complete token or /cancel.")
         limit = await _customer_bot_limit(message.from_user.id, message.from_user.username)
