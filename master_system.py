@@ -71,6 +71,10 @@ _master_bot = None
 _child_tasks = {}
 _child_workers = {}
 _child_bots = {}
+_broadcast_locks = {}
+BROADCAST_BATCH_SIZE = max(1, min(100, int(os.getenv("MASTER_BROADCAST_BATCH_SIZE", "20"))))
+BROADCAST_BATCH_DELAY = max(0.5, float(os.getenv("MASTER_BROADCAST_BATCH_DELAY", "2")))
+BROADCAST_MESSAGE_DELAY = max(0.05, float(os.getenv("MASTER_BROADCAST_MESSAGE_DELAY", "0.1")))
 
 def _fernet():
     global _cipher
@@ -783,7 +787,7 @@ async def _send_payload(child, user_id, content, links, master_bot, file_bytes=N
         return await child.send_sticker(user_id, file, reply_markup=markup)
     raise ValueError(f"Unsupported broadcast content type: {kind}")
 
-async def _process_target(target_row):
+async def _process_target_unlocked(target_row):
     target_id = target_row["id"]
     job_id = target_row["broadcast_id"]
     bot_id = target_row["bot_id"]
@@ -852,12 +856,18 @@ async def _process_target(target_row):
                     SET next_index=$2,delivered=$3,failed=$4,status=$5,next_attempt_at=NOW()
                     WHERE id=$1
                 """, target_id, pos+1, delivered, failed, "completed" if pos+1 >= len(recipients) else "sending")
-            if (pos + 1) % 20 == 0:
-                await asyncio.sleep(2)
+            if (pos + 1) % BROADCAST_BATCH_SIZE == 0:
+                await asyncio.sleep(BROADCAST_BATCH_DELAY)
             else:
-                await asyncio.sleep(0.1)
+                await asyncio.sleep(BROADCAST_MESSAGE_DELAY)
     if close_after:
         await child.session.close()
+
+async def _process_target(target_row):
+    bot_id = int(target_row["bot_id"])
+    lock = _broadcast_locks.setdefault(bot_id, asyncio.Lock())
+    async with lock:
+        await _process_target_unlocked(target_row)
 
 async def _refresh_broadcast_totals(job_id):
     async with db.acquire() as c:
@@ -876,23 +886,42 @@ async def _refresh_broadcast_totals(job_id):
 async def master_broadcast_worker(master_bot):
     while True:
         try:
+            # Claim due schedules and recover jobs interrupted while preparing.
             async with db.acquire() as c:
-                due = await c.fetch("""
-                    SELECT id,target_bot_ids FROM master_broadcasts
-                    WHERE (status='scheduled' AND scheduled_at<=NOW()) OR status='preparing'
-                    ORDER BY scheduled_at NULLS FIRST LIMIT 5 FOR UPDATE SKIP LOCKED
-                """)
-                for item in due:
-                    ids = item["target_bot_ids"] if isinstance(item["target_bot_ids"], list) else json.loads(item["target_bot_ids"])
-                    await c.execute("UPDATE master_broadcasts SET status='preparing' WHERE id=$1", item["id"])
-                    asyncio.create_task(_prepare_broadcast_targets(item["id"], ids))
+                async with c.transaction():
+                    due = await c.fetch("""
+                        SELECT id,target_bot_ids FROM master_broadcasts
+                        WHERE (status='scheduled' AND scheduled_at<=NOW())
+                           OR status='preparing'
+                        ORDER BY scheduled_at NULLS FIRST,id
+                        LIMIT 5 FOR UPDATE SKIP LOCKED
+                    """)
+                    for item in due:
+                        await c.execute(
+                            "UPDATE master_broadcasts SET status='preparing' WHERE id=$1",
+                            item["id"]
+                        )
+            for item in due:
+                ids = item["target_bot_ids"] if isinstance(item["target_bot_ids"], list) else json.loads(item["target_bot_ids"])
+                await _prepare_broadcast_targets(item["id"], ids)
+
+            async with db.acquire() as c:
                 targets = await c.fetch("""
                     SELECT * FROM master_broadcast_targets
                     WHERE status IN ('pending','sending') AND next_attempt_at<=NOW()
                     ORDER BY id LIMIT 20
                 """)
             if targets:
-                await asyncio.gather(*[_process_target(dict(row)) for row in targets], return_exceptions=True)
+                results = await asyncio.gather(
+                    *[_process_target(dict(row)) for row in targets],
+                    return_exceptions=True
+                )
+                for row, result in zip(targets, results):
+                    if isinstance(result, Exception):
+                        log.error(
+                            "Broadcast target %s for job %s will resume from saved progress: %s",
+                            row["id"], row["broadcast_id"], result
+                        )
                 jobs = {row["broadcast_id"] for row in targets}
                 for job_id in jobs:
                     await _refresh_broadcast_totals(job_id)
