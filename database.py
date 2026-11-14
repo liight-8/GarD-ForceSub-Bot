@@ -497,10 +497,12 @@ async def get_user_page(page=1, page_size=10):
     page_size = max(1, min(20, int(page_size)))
     offset = (page - 1) * page_size
     async with acquire() as c:
-        total = await c.fetchval("SELECT COUNT(*) FROM gard_users")
+        where = " WHERE started_bot=TRUE" if current_tenant_id() is not None else ""
+        total = await c.fetchval("SELECT COUNT(*) FROM gard_users" + where)
         rows = await c.fetch("""
             SELECT user_id, username, first_name, joined_at, last_seen, is_blocked
             FROM gard_users
+        """ + where + """
             ORDER BY joined_at DESC, user_id DESC
             LIMIT $1 OFFSET $2
         """, page_size, offset)
@@ -527,14 +529,17 @@ async def get_growth_stats(period="day", limit=14):
             )
             SELECT buckets.bucket,
                    COUNT(g.user_id)::int AS new_users,
-                   (SELECT COUNT(*)::int FROM gard_users u WHERE u.joined_at < buckets.bucket + $2::interval) AS total_users
+                   (SELECT COUNT(*)::int FROM gard_users u
+             WHERE u.joined_at < buckets.bucket + $2::interval
+               AND ($4::boolean=FALSE OR u.started_bot=TRUE)) AS total_users
             FROM buckets
             LEFT JOIN gard_users g
               ON g.joined_at >= buckets.bucket
              AND g.joined_at < buckets.bucket + $2::interval
+             AND ($4::boolean=FALSE OR g.started_bot=TRUE)
             GROUP BY buckets.bucket
             ORDER BY buckets.bucket
-        """, "day" if period == "day" else ("week" if period == "week" else "month"), step, limit)
+        """, "day" if period == "day" else ("week" if period == "week" else "month"), step, limit, current_tenant_id() is not None)
         return [{"label": r["bucket"].strftime("%d %b"), "new": r["new_users"], "total": r["total_users"]} for r in rows]
 
 
@@ -548,7 +553,8 @@ async def get_user_overview():
                    COUNT(*) FILTER (WHERE joined_at >= (date_trunc('week', NOW() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata'))::int AS week,
                    COUNT(*) FILTER (WHERE joined_at >= (date_trunc('month', NOW() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata'))::int AS month
             FROM gard_users
-        """)
+            WHERE ($1::boolean=FALSE OR started_bot=TRUE)
+        """, current_tenant_id() is not None)
         return dict(row)
 
 
