@@ -204,6 +204,8 @@ def member_is_present(member):
 
 
 async def render_user_post(user_id):
+    if db.current_tenant_id() is not None and not db.is_feature_published("strict_entry"):
+        return
     channels = await db.get_force_channels()
     main_channel_id = await db.get_main_channel_id()
     target = await db.get_user_message(user_id)
@@ -319,6 +321,9 @@ async def start_handler(message: Message, state: FSMContext):
     if db.current_tenant_id() is None:
         await master_start(message, state)
         return
+    if not db.is_feature_published("strict_entry"):
+        await message.answer("Welcome! You are now registered with this bot.")
+        return
 
     # Each /start creates a fresh copy of the same single verification page
     # below the previous chat messages. All subsequent verification updates
@@ -340,9 +345,12 @@ async def join_request_handler(request: ChatJoinRequest):
     await db.save_user(user.id, user.username, user.first_name)
 
     # Request Approval is handled separately before the existing channel workflows.
-    if await process_request_approval_join(db.current_bot(bot), request):
-        return
+    if db.current_tenant_id() is None or db.is_feature_published("request_approval"):
+        if await process_request_approval_join(db.current_bot(bot), request):
+            return
 
+    if db.current_tenant_id() is not None and not db.is_feature_published("strict_entry"):
+        return
     channels = await db.get_force_channels()
     if any(ch["channel_id"] == channel_id for ch in channels):
         await db.save_user_request(user.id, channel_id)
@@ -1039,6 +1047,8 @@ async def main_remove_yes(callback: CallbackQuery):
 
 @dp.chat_member()
 async def chat_member_handler(update):
+    if db.current_tenant_id() is not None and not db.is_feature_published("strict_entry"):
+        return
     user_id = update.new_chat_member.user.id
     channel_id = update.chat.id
     new_member = update.new_chat_member
