@@ -7,6 +7,20 @@ from dotenv import load_dotenv
 _tenant_bot_id = ContextVar("gard_tenant_bot_id", default=None)
 _current_owner_id = ContextVar("gard_current_owner_id", default=None)
 _current_bot = ContextVar("gard_current_bot", default=None)
+_published_features = set()
+
+def set_published_features(slugs):
+    global _published_features
+    _published_features = set(slugs or [])
+
+def set_feature_published(slug, published):
+    if published:
+        _published_features.add(slug)
+    else:
+        _published_features.discard(slug)
+
+def is_feature_published(slug):
+    return slug in _published_features
 
 def current_tenant_id():
     return _tenant_bot_id.get()
