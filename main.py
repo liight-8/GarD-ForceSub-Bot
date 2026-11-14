@@ -19,6 +19,10 @@ from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.exceptions import TelegramForbiddenError, TelegramBadRequest
 
 import database as db
+from master_system import (
+    master_router, master_start, child_owner_keyboard,
+    init_master_system, master_broadcast_worker, stop_all_child_bots
+)
 
 from management_features import feature_router, scheduled_broadcast_worker
 from request_approval import request_approval_router, process_request_approval_join
@@ -89,12 +93,12 @@ class Flow(StatesGroup):
 
 
 def is_owner(user_id):
-    return user_id == OWNER_ID
+    return user_id == OWNER_ID or user_id == db.current_owner_id()
 
 
 async def safe_edit(chat_id, message_id, text, markup=None):
     try:
-        await bot.edit_message_text(
+        await db.current_bot(bot).edit_message_text(
             text=text,
             chat_id=chat_id,
             message_id=message_id,
@@ -290,12 +294,23 @@ async def start_handler(message: Message, state: FSMContext):
     await db.save_user(user.id, user.username, user.first_name)
 
     if is_owner(user.id):
-        # Reuse the saved owner panel message where possible.
+        if db.current_tenant_id() is not None:
+            markup = await child_owner_keyboard()
+            target = await db.get_user_message(user.id)
+            if target and await safe_edit(target[0], target[1], "OWNER PANEL", markup):
+                return
+            post = await message.answer("OWNER PANEL", reply_markup=markup)
+            await db.save_user_message(user.id, post.chat.id, post.message_id)
+            return
         target = await db.get_user_message(user.id)
         if target and await safe_edit(target[0], target[1], "OWNER PANEL", owner_main_keyboard()):
             return
         post = await message.answer("OWNER PANEL", reply_markup=owner_main_keyboard())
         await db.save_user_message(user.id, post.chat.id, post.message_id)
+        return
+
+    if db.current_tenant_id() is None:
+        await master_start(message, state)
         return
 
     # Each /start creates a fresh copy of the same single verification page
@@ -318,7 +333,7 @@ async def join_request_handler(request: ChatJoinRequest):
     await db.save_user(user.id, user.username, user.first_name)
 
     # Request Approval is handled separately before the existing channel workflows.
-    if await process_request_approval_join(bot, request):
+    if await process_request_approval_join(db.current_bot(bot), request):
         return
 
     channels = await db.get_force_channels()
@@ -448,16 +463,8 @@ async def owner_menu(callback: CallbackQuery, state: FSMContext):
         markup = back_keyboard("owner_back")
 
     elif key == "owner_broadcast":
-        text = (
-            "BROADCAST\n\n"
-            "Send messages to registered users and review delivery activity.\n\n"
-            "FEATURES\n\n"
-            "• NEW BROADCAST — Prepare content, add optional URL buttons, review the preview, and confirm delivery.\n"
-            "• SCHEDULED POST — Set content and a future delivery time in India Standard Time (IST).\n"
-            "• POST HISTORY — Review previous delivery reports.\n"
-            "• BROADCAST STATS — View overall delivery totals."
-        )
-        markup = broadcast_keyboard()
+        text = "Broadcast management has moved to the Master Owner Dashboard. Use /Bot."
+        markup = back_keyboard("owner_back")
 
     elif key == "owner_instructions":
         text = (
@@ -1364,6 +1371,7 @@ async def run_http():
 
 
 # Register the advanced User Management and Broadcast modules.
+dp.include_router(master_router(OWNER_ID, dp, bot))
 dp.include_router(feature_router(bot, OWNER_ID))
 dp.include_router(request_approval_router(bot, OWNER_ID))
 dp.include_router(hourly_post_router(bot, OWNER_ID))
@@ -1373,12 +1381,14 @@ dp.include_router(link_rotate_router(bot, OWNER_ID))
 async def main():
     await db.init_db()
     await init_link_rotate_tables()
+    await init_master_system(OWNER_ID, dp, bot)
     # Revoke old member_limit=1 links from earlier versions before enabling
     # the new Main Channel Join Request workflow.
     await revoke_saved_main_invites(strict=True, legacy_only=True)
 
     runner = await run_http()
     scheduled_task = asyncio.create_task(scheduled_broadcast_worker(bot))
+    master_broadcast_task = asyncio.create_task(master_broadcast_worker(bot))
     hourly_task = asyncio.create_task(hourly_post_worker(bot))
     link_rotate_task = asyncio.create_task(link_rotate_worker(bot))
 
@@ -1391,9 +1401,13 @@ async def main():
         )
 
     finally:
+        master_broadcast_task.cancel()
+        await stop_all_child_bots()
         scheduled_task.cancel()
         hourly_task.cancel()
         link_rotate_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await master_broadcast_task
         with suppress(asyncio.CancelledError):
             await scheduled_task
         with suppress(asyncio.CancelledError):
