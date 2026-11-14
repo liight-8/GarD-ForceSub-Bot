@@ -1190,6 +1190,7 @@ def master_router(owner_id, dispatcher, master_bot):
         key = call.data.split(":")
         action = key[1]
         if action == "dashboard":
+            await state.clear()
             await call.message.edit_text("MASTER OWNER DASHBOARD", reply_markup=master_dashboard_keyboard())
         elif action == "back":
             await call.message.edit_text("OWNER PANEL", reply_markup=owner_main_keyboard())
@@ -1345,6 +1346,7 @@ def master_router(owner_id, dispatcher, master_bot):
             await _log(call.from_user.id, "child_bot_deleted", {"bot_id": bot_id})
             await _show_bot_list(call.message)
         elif action == "customers":
+            await state.clear()
             await _show_customers(call.message)
         elif action == "customer":
             await _show_customer(call.message, int(key[2]))
@@ -1363,6 +1365,7 @@ def master_router(owner_id, dispatcher, master_bot):
             await state.set_state(MasterFlow.customer_search)
             await call.message.edit_text("CUSTOMER SEARCH\n\nSend the customer's Telegram User ID.", reply_markup=kb([[btn("Back", "master:customers")]]))
         elif action == "support":
+            await state.clear()
             support = await get_setting("customer_support")
             await call.message.edit_text(f"CUSTOMER SUPPORT SETTINGS\n\nCurrent instructions:\n\n{support}", reply_markup=kb([
                 [btn("Edit Instructions", "master:support_edit")],
@@ -1507,6 +1510,16 @@ def master_router(owner_id, dispatcher, master_bot):
             "Review the content above. Confirm to queue this broadcast. Each Child Bot will send to its own users; duplicate users across multiple Child Bots will receive one message from each selected bot.",
             reply_markup=kb([[btn("Confirm Broadcast", "master:broadcast_confirm"), btn("Cancel", "master:broadcast")]])
         )
+
+    @router.message(Command("cancel"))
+    async def cancel_master_flow(message: Message, state: FSMContext):
+        if await state.get_state() is None:
+            return
+        await state.clear()
+        if is_owner(message.from_user.id):
+            await message.answer("Operation cancelled.", reply_markup=master_dashboard_keyboard())
+        else:
+            await _catalog_page(message, message.from_user.id)
 
     @router.message(MasterFlow.customer_search)
     async def customer_search_receive(message: Message, state: FSMContext):
