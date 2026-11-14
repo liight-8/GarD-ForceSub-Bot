@@ -104,7 +104,8 @@ def btn(label, data):
     return InlineKeyboardButton(text=label, callback_data=data)
 
 async def child_owner_keyboard():
-    published = await get_published_features()
+    async with db.tenant_context(None, None, _master_bot):
+        published = await get_published_features()
     mapping = {
         "strict_entry": btn("Strict Entry", "owner_strict"),
         "link_rotate": btn("Link Rotate", "owner_link_rotate"),
@@ -1374,7 +1375,9 @@ def master_router(owner_id, dispatcher, master_bot):
     async def child_support(call: CallbackQuery):
         if db.current_tenant_id() is None or db.current_owner_id() != call.from_user.id:
             return await call.answer("Access denied.", show_alert=True)
-        await call.message.edit_text(await get_setting("customer_support"), reply_markup=kb([[btn("Back", "owner_back")]]))
+        async with db.tenant_context(None, None, _master_bot):
+            support = await get_setting("customer_support")
+        await call.message.edit_text(support, reply_markup=kb([[btn("Back", "owner_back")]]))
         await call.answer()
 
     return router
