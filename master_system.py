@@ -98,8 +98,17 @@ def kb(rows):
 def btn(label, data):
     return InlineKeyboardButton(text=label, callback_data=data)
 
-def child_owner_keyboard():
-    rows = list(owner_main_keyboard().inline_keyboard)
+async def child_owner_keyboard():
+    published = await get_published_features()
+    mapping = {
+        "strict_entry": btn("Strict Entry", "owner_strict"),
+        "link_rotate": btn("Link Rotate", "owner_link_rotate"),
+        "hourly_post": btn("Hourly Post", "hp:home"),
+        "request_approval": btn("Request Approval", "owner_join_request"),
+        "statistics": btn("Statistics", "owner_stats"),
+    }
+    buttons = [mapping[x["slug"]] for x in published if x["slug"] in mapping]
+    rows = [buttons[i:i+2] for i in range(0, len(buttons), 2)]
     rows.append([btn("Customer Support", "child:support")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -593,8 +602,7 @@ async def _show_stats(target, page=0):
                 except Exception:
                     log.exception("Statistics query failed for Child Bot %s", r["bot_id"])
     user_rows.sort(key=lambda x: x[1]["joined_at"] or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
-    customers = await db.acquire()
-    async with customers as c:
+    async with db.acquire() as c:
         customer_count = await c.fetchval("SELECT COUNT(*) FROM master_customers")
         broadcast = await c.fetchrow("SELECT COUNT(*)::int AS jobs,COALESCE(SUM(delivered),0)::int AS delivered,COALESCE(SUM(failed),0)::int AS failed FROM master_broadcasts")
     lines = [
