@@ -311,6 +311,7 @@ async def start_child_runtime(bot_id, owner_id, token=None):
     child = Bot(token)
     try:
         me = await child.get_me()
+        await child.delete_webhook(drop_pending_updates=False)
         if me.id != int(bot_id):
             raise RuntimeError("Saved Child Bot token does not match its registered bot ID.")
         await db.ensure_tenant_schema(bot_id, owner_id, child)
@@ -367,7 +368,10 @@ async def init_master_system(owner_id, dispatcher, master_bot):
     await init_master_tables()
     _fernet()
     for record in await _bot_records(active_only=True):
-        await start_child_runtime(record["bot_id"], record["owner_id"], decrypt_token(record["token_encrypted"]))
+        try:
+            await start_child_runtime(record["bot_id"], record["owner_id"], decrypt_token(record["token_encrypted"]))
+        except Exception:
+            log.exception("Could not restore Child Bot runtime for %s", record["bot_id"])
 
 def _is_master_owner(user_id):
     return _owner_id is not None and int(user_id) == _owner_id and db.current_tenant_id() is None
