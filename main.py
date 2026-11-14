@@ -92,8 +92,15 @@ class Flow(StatesGroup):
     broadcast_confirm = State()
 
 
-def is_owner(user_id):
-    return user_id == OWNER_ID or user_id == db.current_owner_id()
+def is_owner(user_id, feature="strict_entry"):
+    allowed = user_id == OWNER_ID or user_id == db.current_owner_id()
+    if not allowed:
+        return False
+    if db.current_tenant_id() is None:
+        return True
+    if feature == "master_only":
+        return False
+    return feature is None or db.is_feature_published(feature)
 
 
 async def safe_edit(chat_id, message_id, text, markup=None):
@@ -358,11 +365,24 @@ async def join_request_handler(request: ChatJoinRequest):
 
 @dp.callback_query(F.data.startswith("owner_"))
 async def owner_menu(callback: CallbackQuery, state: FSMContext):
-    if not is_owner(callback.from_user.id):
+    key = callback.data
+    feature_map = {
+        "owner_back": None,
+        "owner_strict": "strict_entry",
+        "owner_force": "strict_entry",
+        "owner_main_channel": "strict_entry",
+        "owner_decline": "strict_entry",
+        "owner_ending_text": "strict_entry",
+        "owner_instructions": "strict_entry",
+        "owner_link_rotate": "link_rotate",
+        "owner_join_request": "request_approval",
+        "owner_stats": "statistics",
+        "owner_broadcast": "master_only",
+    }
+    if not is_owner(callback.from_user.id, feature_map.get(key, "strict_entry")):
         await callback.answer("Access denied.", show_alert=True)
         return
 
-    key = callback.data
 
     await state.clear()
 
