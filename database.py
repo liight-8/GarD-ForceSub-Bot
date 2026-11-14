@@ -79,7 +79,7 @@ async def init_db():
 
     if _pool is None:
         _pool = await asyncpg.create_pool(
-            DATABASE_URL, min_size=1, max_size=10, command_timeout=30, ssl="require"
+            DATABASE_URL, min_size=1, max_size=10, command_timeout=30, ssl="require", statement_cache_size=0
         )
 
     async with acquire() as c:
