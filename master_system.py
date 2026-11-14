@@ -870,12 +870,13 @@ async def _process_target_unlocked(target_row):
                     failed += 1
                     log.exception("Broadcast delivery failed for user %s via Child Bot %s", user_id, bot_id)
                     break
-            async with db.acquire() as c:
-                await c.execute("""
-                    UPDATE master_broadcast_targets
-                    SET next_index=$2,delivered=$3,failed=$4,status=$5,next_attempt_at=NOW()
-                    WHERE id=$1
-                """, target_id, pos+1, delivered, failed, "completed" if pos+1 >= len(recipients) else "sending")
+            async with db.tenant_context(None, None, _master_bot):
+                async with db.acquire() as c:
+                    await c.execute("""
+                        UPDATE master_broadcast_targets
+                        SET next_index=$2,delivered=$3,failed=$4,status=$5,next_attempt_at=NOW()
+                        WHERE id=$1
+                    """, target_id, pos+1, delivered, failed, "completed" if pos+1 >= len(recipients) else "sending")
             if (pos + 1) % BROADCAST_BATCH_SIZE == 0:
                 await asyncio.sleep(BROADCAST_BATCH_DELAY)
             else:
