@@ -53,7 +53,7 @@ async def acquire():
             await conn.execute("SET search_path TO public")
         else:
             schema = f"tenant_{int(tenant_id)}"
-            await conn.execute(f'SET search_path TO "{schema}", public')
+            await conn.execute(f'SET search_path TO "{schema}"')
         yield conn
 
 async def ensure_tenant_schema(bot_id, owner_id=None, bot=None):
