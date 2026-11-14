@@ -235,6 +235,8 @@ async def init_master_tables():
         await c.execute(
             "INSERT INTO master_settings(key,value) VALUES('customer_support','Customer Support\\n\\nAdd your support instructions and contact details here.') ON CONFLICT(key) DO NOTHING"
         )
+        published = await c.fetch("SELECT slug FROM master_features WHERE is_published=TRUE")
+        db.set_published_features([r["slug"] for r in published])
 
 async def get_setting(key, default=""):
     async with db.acquire() as c:
@@ -1087,6 +1089,7 @@ def master_router(owner_id, dispatcher, master_bot):
             async with db.acquire() as c:
                 row = await c.fetchrow("UPDATE master_features SET is_published=NOT is_published,updated_at=NOW() WHERE slug=$1 RETURNING title,is_published", slug)
             if row:
+                db.set_feature_published(slug, row["is_published"])
                 await _log(call.from_user.id, "feature_publish_status_changed", {"feature": slug, "published": row["is_published"]})
             await _show_features(call.message)
         elif action == "channels":
