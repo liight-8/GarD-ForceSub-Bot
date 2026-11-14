@@ -90,9 +90,11 @@ async def init_db():
                 first_name TEXT,
                 joined_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
                 last_seen TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                is_blocked BOOLEAN NOT NULL DEFAULT FALSE
+                is_blocked BOOLEAN NOT NULL DEFAULT FALSE,
+                started_bot BOOLEAN NOT NULL DEFAULT FALSE
             )
         """)
+        await c.execute("ALTER TABLE gard_users ADD COLUMN IF NOT EXISTS started_bot BOOLEAN NOT NULL DEFAULT FALSE")
         await c.execute("""
             CREATE TABLE IF NOT EXISTS gard_channels (
                 channel_id BIGINT PRIMARY KEY,
@@ -193,17 +195,18 @@ async def close_db():
         _pool = None
 
 
-async def save_user(user_id, username=None, first_name=None):
+async def save_user(user_id, username=None, first_name=None, started=False):
     async with acquire() as c:
         await c.execute("""
-            INSERT INTO gard_users(user_id, username, first_name)
-            VALUES($1, $2, $3)
+            INSERT INTO gard_users(user_id, username, first_name, started_bot)
+            VALUES($1, $2, $3, $4)
             ON CONFLICT(user_id) DO UPDATE SET
                 username=EXCLUDED.username,
                 first_name=EXCLUDED.first_name,
                 last_seen=NOW(),
-                is_blocked=FALSE
-        """, user_id, username, first_name)
+                is_blocked=FALSE,
+                started_bot=gard_users.started_bot OR EXCLUDED.started_bot
+        """, user_id, username, first_name, bool(started))
 
 
 async def get_user_stats():
@@ -221,6 +224,12 @@ async def get_user_stats():
 async def get_all_user_ids():
     async with acquire() as c:
         rows = await c.fetch("SELECT user_id FROM gard_users ORDER BY joined_at, user_id")
+        return [r["user_id"] for r in rows]
+
+
+async def get_started_user_ids():
+    async with acquire() as c:
+        rows = await c.fetch("SELECT user_id FROM gard_users WHERE started_bot=TRUE AND is_blocked=FALSE ORDER BY joined_at,user_id")
         return [r["user_id"] for r in rows]
 
 
