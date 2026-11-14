@@ -532,6 +532,9 @@ def hourly_post_router(bot: Bot, owner_id: int) -> Router:
 
 async def hourly_post_worker(bot: Bot):
     while True:
+        if db.current_tenant_id() is not None and not db.is_feature_published("hourly_post"):
+            await asyncio.sleep(5)
+            continue
         try:
             due_posts = await db.get_due_hourly_posts()
             for post in due_posts:
