@@ -1564,8 +1564,9 @@ def master_router(owner_id, dispatcher, master_bot):
         if limit["used"] >= limit["max_bots"]:
             await state.clear()
             return await message.answer(f"Your Child Bot limit is {limit['max_bots']}. Contact support to request an increase.")
-        candidate = Bot(token)
+        candidate = None
         try:
+            candidate = Bot(token)
             me = await candidate.get_me()
             if not me.is_bot or not me.username:
                 raise ValueError("BotFather token is not valid.")
@@ -1589,7 +1590,8 @@ def master_router(owner_id, dispatcher, master_bot):
             log.exception("Child Bot registration failed for customer %s", message.from_user.id)
             await message.answer("Could not validate or register this token. Check that it is correct and try again.")
         finally:
-            await candidate.session.close()
+            if candidate is not None:
+                await candidate.session.close()
 
     @router.callback_query(F.data.startswith("catalog:"))
     async def catalog_callbacks(call: CallbackQuery, state: FSMContext):
