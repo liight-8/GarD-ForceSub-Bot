@@ -13,8 +13,7 @@ def owner_main_keyboard():
     return kb([
         [b("Strict Entry", "owner_strict"), b("Link Rotate", "owner_link_rotate")],
         [b("Hourly Post", "hp:home"), b("Request Approval", "owner_join_request")],
-        [b("Broadcast", "owner_broadcast")],
-        [b("User Stats", "owner_stats")],
+        [b("Statistics", "owner_stats")],
     ])
 
 
