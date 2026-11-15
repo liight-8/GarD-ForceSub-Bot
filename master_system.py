@@ -632,7 +632,7 @@ async def _show_bot_detail(target, bot_id):
 
 async def _show_customers(target, page=0):
     page = max(0, int(page))
-    page_size = 1
+    page_size = 10
     async with db.acquire() as c:
         total = await c.fetchval("SELECT COUNT(*) FROM master_customers")
         rows = await c.fetch("""
@@ -645,30 +645,31 @@ async def _show_customers(target, page=0):
         """, page_size, page * page_size)
     total_pages = max(1, (total + page_size - 1) // page_size)
     buttons = []
+    for index, r in enumerate(rows):
+        buttons.append(btn(
+            f"{r['owner_id']} | {r['bot_count']}/{r['max_bots']} bots",
+            f"master:customer:{r['owner_id']}:{page}"
+        ))
+        if len(buttons) % 2 == 0:
+            pass
+    customer_rows = [buttons[i:i+2] for i in range(0, len(buttons), 2)]
     if rows:
-        r = rows[0]
-        buttons.append([btn(f"Open Customer: {r['owner_id']}", f"master:customer:{r['owner_id']}:{page}")])
-        text = (
-            f"CUSTOMERS — {page + 1}/{total_pages}\n\n"
-            f"Telegram ID: {r['owner_id']}\n"
-            f"Username: @{r['username'] or 'No username'}\n"
-            f"Child Bots: {r['bot_count']}/{r['max_bots']}"
-        )
+        text = f"CUSTOMERS — {page + 1}/{total_pages}\\n\\nSelect a customer to view details."
     else:
-        text = "CUSTOMERS\n\nNo customers yet."
+        text = "CUSTOMERS\\n\\nNo customers yet."
     nav = []
     if page > 0:
         nav.append(btn("Back", f"master:customers:{page-1}"))
     if (page + 1) * page_size < total:
         nav.append(btn("Next", f"master:customers:{page+1}"))
     if nav:
-        buttons.append(nav)
-    buttons.extend([
+        customer_rows.append(nav)
+    customer_rows.extend([
         [btn("Search Customer by ID", "master:customer_search")],
         [btn("Help Settings", "master:support")],
         [btn("Back to Dashboard", "master:dashboard")],
     ])
-    await target.edit_text(text, reply_markup=kb(buttons))
+    await target.edit_text(text, reply_markup=kb(customer_rows))
 
 async def _show_customer(target, owner_id, page=0):
     async with db.acquire() as c:
