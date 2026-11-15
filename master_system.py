@@ -429,17 +429,41 @@ async def _language(user_id):
         await c.execute("INSERT INTO master_user_language(user_id,language) VALUES($1,'en') ON CONFLICT(user_id) DO NOTHING", user_id)
         return await c.fetchval("SELECT language FROM master_user_language WHERE user_id=$1", user_id) or "en"
 
-async def _show_feature_list(target):
+async def _show_feature_list(target, user_id):
     features = await get_published_features()
-    rows = []
-    buttons = [btn(x["title"], f"catalog:feature:{x['slug']}") for x in features]
-    for i in range(0, len(buttons), 2):
-        rows.append(buttons[i:i+2])
-    if not buttons:
-        await target.edit_text("FEATURES\n\nNo features are currently available.", reply_markup=kb([[btn("Back", "catalog:home")]]))
-        return
-    rows.append([btn("Back", "catalog:home")])
-    await target.edit_text("FEATURES\n\nSelect a feature to learn what it does and how to use it.", reply_markup=kb(rows))
+    lang = await _language(user_id)
+    descriptions = {
+        "strict_entry": {
+            "en": "Strict Entry — Makes users join the required channels before they can access your target channel.",
+            "hi": "Strict Entry — यूज़र को Target Channel का access मिलने से पहले ज़रूरी channels join करवाता है।",
+        },
+        "link_rotate": {
+            "en": "Link Rotate — Automatically changes invite links and updates the buttons in your configured posts.",
+            "hi": "Link Rotate — Invite links को अपने आप बदलता है और आपके चुने हुए posts के buttons update करता है।",
+        },
+        "hourly_post": {
+            "en": "Hourly Post — Automatically posts your saved text, photos, videos or files to selected channels on a schedule.",
+            "hi": "Hourly Post — आपके saved text, photos, videos या files को तय समय पर selected channels में अपने आप post करता है।",
+        },
+        "request_approval": {
+            "en": "Request Approval — Automatically handles join requests sent through the join-request links created by this feature.",
+            "hi": "Request Approval — इस feature से बने Join Request links के ज़रिए आने वाली channel requests को अपने आप handle करता है।",
+        },
+    }
+    lines = ["FEATURES", ""]
+    for feature in features:
+        slug = feature["slug"]
+        if slug in descriptions:
+            lines.extend([descriptions[slug][lang], ""])
+    if len(lines) == 2:
+        lines.append("No features are currently available.")
+    await target.edit_text(
+        "\\n".join(lines).strip(),
+        reply_markup=kb([
+            [btn("Language - 🇬🇧" if lang == "en" else "Language - 🇮🇳", "catalog:features_language")],
+            [btn("Back", "catalog:home")],
+        ])
+    )
 
 async def _show_feature_page(target, user_id, slug):
     if slug not in FEATURES:
@@ -606,21 +630,47 @@ async def _show_bot_detail(target, bot_id):
     ]
     await target.edit_text("\n".join(lines), reply_markup=kb(rows))
 
-async def _show_customers(target):
+async def _show_customers(target, page=0):
+    page = max(0, int(page))
+    page_size = 1
     async with db.acquire() as c:
+        total = await c.fetchval("SELECT COUNT(*) FROM master_customers")
         rows = await c.fetch("""
             SELECT c.owner_id,c.username,c.max_bots,c.created_at,
                    COUNT(b.bot_id)::int AS bot_count
             FROM master_customers c LEFT JOIN master_child_bots b ON b.owner_id=c.owner_id
             GROUP BY c.owner_id,c.username,c.max_bots,c.created_at
-            ORDER BY bot_count DESC,c.created_at DESC LIMIT 30
-        """)
-    buttons = [[btn(f"{r['owner_id']} | {r['bot_count']}/{r['max_bots']} bots", f"master:customer:{r['owner_id']}")] for r in rows]
-    buttons.extend([[btn("Search Customer by ID", "master:customer_search")], [btn("Help Settings", "master:support")], [btn("Back", "master:dashboard")]])
-    text = "CUSTOMERS\n\n" + ("\n".join(f"ID: {r['owner_id']} | @{r['username'] or 'No username'} | Bots: {r['bot_count']}/{r['max_bots']}" for r in rows) if rows else "No customers yet.")
+            ORDER BY bot_count DESC,c.created_at DESC
+            LIMIT $1 OFFSET $2
+        """, page_size, page * page_size)
+    total_pages = max(1, (total + page_size - 1) // page_size)
+    buttons = []
+    if rows:
+        r = rows[0]
+        buttons.append([btn(f"Open Customer: {r['owner_id']}", f"master:customer:{r['owner_id']}:{page}")])
+        text = (
+            f"CUSTOMERS — {page + 1}/{total_pages}\\n\\n"
+            f"Telegram ID: {r['owner_id']}\\n"
+            f"Username: @{r['username'] or 'No username'}\\n"
+            f"Child Bots: {r['bot_count']}/{r['max_bots']}"
+        )
+    else:
+        text = "CUSTOMERS\\n\\nNo customers yet."
+    nav = []
+    if page > 0:
+        nav.append(btn("Back", f"master:customers:{page-1}"))
+    if (page + 1) * page_size < total:
+        nav.append(btn("Next", f"master:customers:{page+1}"))
+    if nav:
+        buttons.append(nav)
+    buttons.extend([
+        [btn("Search Customer by ID", "master:customer_search")],
+        [btn("Help Settings", "master:support")],
+        [btn("Back to Dashboard", "master:dashboard")],
+    ])
     await target.edit_text(text, reply_markup=kb(buttons))
 
-async def _show_customer(target, owner_id):
+async def _show_customer(target, owner_id, page=0):
     async with db.acquire() as c:
         r = await c.fetchrow("""
             SELECT c.owner_id,c.username,c.max_bots,c.created_at,
@@ -629,13 +679,13 @@ async def _show_customer(target, owner_id):
             WHERE c.owner_id=$1 GROUP BY c.owner_id,c.username,c.max_bots,c.created_at
         """, owner_id)
     if not r:
-        return await target.edit_text("Customer not found.", reply_markup=kb([[btn("Back", "master:customers")]]))
+        return await target.edit_text("Customer not found.", reply_markup=kb([[btn("Back", f"master:customers:{page}")]]))
     await target.edit_text(
-        f"CUSTOMER PROFILE\n\nTelegram ID: {r['owner_id']}\nUsername: @{r['username'] or 'No username'}\nChild Bots: {r['bot_count']}\nBot Limit: {r['max_bots']}\nCreated: {r['created_at'].astimezone(IST).strftime('%d %b %Y')}",
+        f"CUSTOMER PROFILE\\n\\nTelegram ID: {r['owner_id']}\\nUsername: @{r['username'] or 'No username'}\\nChild Bots: {r['bot_count']}\\nBot Limit: {r['max_bots']}\\nCreated: {r['created_at'].astimezone(IST).strftime('%d %b %Y')}",
         reply_markup=kb([
-            [btn("Increase Limit +1", f"master:limit:+:{owner_id}"), btn("Decrease Limit -1", f"master:limit:-:{owner_id}")],
+            [btn("Increase Limit +1", f"master:limit:+:{owner_id}:{page}"), btn("Decrease Limit -1", f"master:limit:-:{owner_id}:{page}")],
             [btn("Help Settings", "master:support")],
-            [btn("Back", "master:customers")],
+            [btn("Back", f"master:customers:{page}")],
         ])
     )
 
@@ -1404,11 +1454,14 @@ def master_router(owner_id, dispatcher, master_bot):
             await _show_bot_list(call.message)
         elif action == "customers":
             await state.clear()
-            await _show_customers(call.message)
+            page = int(key[2]) if len(key) > 2 else 0
+            await _show_customers(call.message, page)
         elif action == "customer":
-            await _show_customer(call.message, int(key[2]))
+            page = int(key[3]) if len(key) > 3 else 0
+            await _show_customer(call.message, int(key[2]), page)
         elif action == "limit":
             direction, owner = key[2], int(key[3])
+            page = int(key[4]) if len(key) > 4 else 0
             async with db.acquire() as c:
                 await c.execute("""
                     UPDATE master_customers
@@ -1416,7 +1469,7 @@ def master_router(owner_id, dispatcher, master_bot):
                     WHERE owner_id=$1
                 """, owner, 1 if direction == "+" else -1)
             await _log(call.from_user.id, "customer_bot_limit_changed", {"customer_id": owner, "direction": direction})
-            await _show_customer(call.message, owner)
+            await _show_customer(call.message, owner, page)
         elif action == "customer_search":
             await state.clear()
             await state.set_state(MasterFlow.customer_search)
@@ -1692,7 +1745,12 @@ def master_router(owner_id, dispatcher, master_bot):
             await _catalog_page(call.message, call.from_user.id)
         elif action == "features":
             await state.clear()
-            await _show_feature_list(call.message)
+            await _show_feature_list(call.message, call.from_user.id)
+        elif action == "features_language":
+            lang = await _language(call.from_user.id)
+            async with db.acquire() as c:
+                await c.execute("UPDATE master_user_language SET language=$2 WHERE user_id=$1", call.from_user.id, "hi" if lang == "en" else "en")
+            await _show_feature_list(call.message, call.from_user.id)
         elif action == "feature":
             await _show_feature_page(call.message, call.from_user.id, key[2])
         elif action == "language":
