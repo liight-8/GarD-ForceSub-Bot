@@ -116,7 +116,7 @@ async def child_owner_keyboard():
     }
     buttons = [mapping[x["slug"]] for x in published if x["slug"] in mapping]
     rows = [buttons[i:i+2] for i in range(0, len(buttons), 2)]
-    rows.append([btn("Customer Support", "child:support")])
+    rows.append([btn("Help", "child:support")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 def master_dashboard_keyboard():
@@ -415,16 +415,12 @@ async def master_start(message: Message, state: FSMContext = None):
         return True
     if state:
         await state.clear()
-    features = await get_published_features()
-    rows = []
-    buttons = [btn(x["title"], f"catalog:feature:{x['slug']}") for x in features]
-    for i in range(0, len(buttons), 2):
-        rows.append(buttons[i:i+2])
-    rows.append([btn("Create Bot", "catalog:create")])
-    rows.append([btn("Customer Support", "catalog:support")])
     await message.answer(
-        "WELCOME\n\nChoose a feature to read its instructions, or create your own Child Bot.",
-        reply_markup=kb(rows)
+        "WELCOME\n\nExplore the available features, get help, or create your own bot.",
+        reply_markup=kb([
+            [btn("Features", "catalog:features"), btn("Help", "catalog:support")],
+            [btn("✨ Create ✨", "catalog:create")],
+        ])
     )
     return True
 
@@ -433,13 +429,25 @@ async def _language(user_id):
         await c.execute("INSERT INTO master_user_language(user_id,language) VALUES($1,'en') ON CONFLICT(user_id) DO NOTHING", user_id)
         return await c.fetchval("SELECT language FROM master_user_language WHERE user_id=$1", user_id) or "en"
 
+async def _show_feature_list(target):
+    features = await get_published_features()
+    rows = []
+    buttons = [btn(x["title"], f"catalog:feature:{x['slug']}") for x in features]
+    for i in range(0, len(buttons), 2):
+        rows.append(buttons[i:i+2])
+    if not buttons:
+        await target.edit_text("FEATURES\n\nNo features are currently available.", reply_markup=kb([[btn("Back", "catalog:home")]]))
+        return
+    rows.append([btn("Back", "catalog:home")])
+    await target.edit_text("FEATURES\n\nSelect a feature to learn what it does and how to use it.", reply_markup=kb(rows))
+
 async def _show_feature_page(target, user_id, slug):
     if slug not in FEATURES:
         return
     async with db.acquire() as c:
         published = await c.fetchval("SELECT is_published FROM master_features WHERE slug=$1", slug)
     if not published:
-        await target.edit_text("This feature is not currently available.", reply_markup=kb([[btn("Back", "catalog:home")]]))
+        await target.edit_text("This feature is not currently available.", reply_markup=kb([[btn("Back", "catalog:features")]]))
         return
     lang = await _language(user_id)
     body = FEATURE_TEXT[slug]["hi" if lang == "hi" else "en"]
@@ -447,18 +455,46 @@ async def _show_feature_page(target, user_id, slug):
         body,
         reply_markup=kb([
             [btn("Language - 🇬🇧" if lang == "en" else "Language - 🇮🇳", f"catalog:language:{slug}")],
-            [btn("Back", "catalog:home")],
+            [btn("Back", "catalog:features")],
+        ])
+    )
+
+async def _show_create_instructions(target, user_id):
+    lang = await _language(user_id)
+    if lang == "hi":
+        body = (
+            "नया CHILD BOT बनाएं\n\n"
+            "1. Telegram में @BotFather खोलें।\n"
+            "2. /newbot भेजकर नया Bot बनाएं।\n"
+            "3. BotFather द्वारा दिया गया HTTP API Token कॉपी करें।\n"
+            "4. पूरा Token यहाँ भेजें।\n\n"
+            "सुरक्षा: अपना Token किसी के साथ साझा न करें। GarD इसे encrypted रूप में store करता है।"
+        )
+    else:
+        body = (
+            "CREATE CHILD BOT\n\n"
+            "1. Open @BotFather in Telegram.\n"
+            "2. Create a new bot using /newbot.\n"
+            "3. Copy the HTTP API token provided by BotFather.\n"
+            "4. Send the complete token here.\n\n"
+            "Security: Never share your token with anyone else. GarD stores it encrypted."
+        )
+    await target.edit_text(
+        body,
+        reply_markup=kb([
+            [btn("Language - 🇬🇧" if lang == "en" else "Language - 🇮🇳", "catalog:create_language")],
+            [btn("Cancel", "catalog:home")],
         ])
     )
 
 async def _catalog_page(target, user_id):
-    features = await get_published_features()
-    rows = []
-    buttons = [btn(x["title"], f"catalog:feature:{x['slug']}") for x in features]
-    for i in range(0, len(buttons), 2):
-        rows.append(buttons[i:i+2])
-    rows.extend([[btn("Create Bot", "catalog:create")], [btn("Customer Support", "catalog:support")]])
-    await target.edit_text("WELCOME\n\nChoose a feature to read its instructions, or create your own Child Bot.", reply_markup=kb(rows))
+    await target.edit_text(
+        "WELCOME\n\nExplore the available features, get help, or create your own bot.",
+        reply_markup=kb([
+            [btn("Features", "catalog:features"), btn("Help", "catalog:support")],
+            [btn("✨ Create ✨", "catalog:create")],
+        ])
+    )
 
 async def _customer_bot_limit(owner_id, username=None):
     async with db.acquire() as c:
@@ -580,7 +616,7 @@ async def _show_customers(target):
             ORDER BY bot_count DESC,c.created_at DESC LIMIT 30
         """)
     buttons = [[btn(f"{r['owner_id']} | {r['bot_count']}/{r['max_bots']} bots", f"master:customer:{r['owner_id']}")] for r in rows]
-    buttons.extend([[btn("Search Customer by ID", "master:customer_search")], [btn("Customer Support Settings", "master:support")], [btn("Back", "master:dashboard")]])
+    buttons.extend([[btn("Search Customer by ID", "master:customer_search")], [btn("Help Settings", "master:support")], [btn("Back", "master:dashboard")]])
     text = "CUSTOMERS\n\n" + ("\n".join(f"ID: {r['owner_id']} | @{r['username'] or 'No username'} | Bots: {r['bot_count']}/{r['max_bots']}" for r in rows) if rows else "No customers yet.")
     await target.edit_text(text, reply_markup=kb(buttons))
 
@@ -598,7 +634,7 @@ async def _show_customer(target, owner_id):
         f"CUSTOMER PROFILE\n\nTelegram ID: {r['owner_id']}\nUsername: @{r['username'] or 'No username'}\nChild Bots: {r['bot_count']}\nBot Limit: {r['max_bots']}\nCreated: {r['created_at'].astimezone(IST).strftime('%d %b %Y')}",
         reply_markup=kb([
             [btn("Increase Limit +1", f"master:limit:+:{owner_id}"), btn("Decrease Limit -1", f"master:limit:-:{owner_id}")],
-            [btn("Customer Support Settings", "master:support")],
+            [btn("Help Settings", "master:support")],
             [btn("Back", "master:customers")],
         ])
     )
@@ -1388,14 +1424,14 @@ def master_router(owner_id, dispatcher, master_bot):
         elif action == "support":
             await state.clear()
             support = await get_setting("customer_support")
-            await call.message.edit_text(f"CUSTOMER SUPPORT SETTINGS\n\nCurrent instructions:\n\n{support}", reply_markup=kb([
+            await call.message.edit_text(f"HELP SETTINGS\n\nCurrent instructions:\n\n{support}", reply_markup=kb([
                 [btn("Edit Instructions", "master:support_edit")],
                 [btn("Back", "master:customers")]
             ]))
         elif action == "support_edit":
             await state.clear()
             await state.set_state(MasterFlow.support_edit)
-            await call.message.edit_text("Send the complete Customer Support instructions, including your preferred contact username and links. The same text will appear for every customer.", reply_markup=kb([[btn("Cancel", "master:support")]]))
+            await call.message.edit_text("Send the complete Help instructions, including your preferred contact username and links. The same text will appear for every customer.", reply_markup=kb([[btn("Cancel", "master:support")]]))
         elif action == "features":
             await _show_features(call.message)
         elif action == "feature":
@@ -1581,7 +1617,7 @@ def master_router(owner_id, dispatcher, master_bot):
             f"Created: {r['created_at'].astimezone(IST).strftime('%d %b %Y')}",
             reply_markup=kb([
                 [btn("Increase Limit +1", f"master:limit:+:{customer_id}"), btn("Decrease Limit -1", f"master:limit:-:{customer_id}")],
-                [btn("Customer Support Settings", "master:support")],
+                [btn("Help Settings", "master:support")],
                 [btn("Back", "master:customers")],
             ])
         )
@@ -1592,13 +1628,13 @@ def master_router(owner_id, dispatcher, master_bot):
             return
         if (message.text or "").strip().lower() == "/cancel":
             await state.clear()
-            return await message.answer("Customer Support edit cancelled.", reply_markup=master_dashboard_keyboard())
+            return await message.answer("Help instructions edit cancelled.", reply_markup=master_dashboard_keyboard())
         if not message.text:
             return await message.answer("Please send the support instructions as text.")
         await set_setting("customer_support", message.text[:3500])
         await state.clear()
         await _log(message.from_user.id, "customer_support_updated")
-        await message.answer("Customer Support instructions updated. All Child Bots will show the new text automatically.", reply_markup=master_dashboard_keyboard())
+        await message.answer("Help instructions updated. All Child Bots will show the new text automatically.", reply_markup=master_dashboard_keyboard())
 
     @router.message(MasterFlow.child_token)
     async def child_token_receive(message: Message, state: FSMContext):
@@ -1654,6 +1690,9 @@ def master_router(owner_id, dispatcher, master_bot):
         if action == "home":
             await state.clear()
             await _catalog_page(call.message, call.from_user.id)
+        elif action == "features":
+            await state.clear()
+            await _show_feature_list(call.message)
         elif action == "feature":
             await _show_feature_page(call.message, call.from_user.id, key[2])
         elif action == "language":
@@ -1662,6 +1701,11 @@ def master_router(owner_id, dispatcher, master_bot):
             async with db.acquire() as c:
                 await c.execute("UPDATE master_user_language SET language=$2 WHERE user_id=$1", call.from_user.id, "hi" if lang == "en" else "en")
             await _show_feature_page(call.message, call.from_user.id, slug)
+        elif action == "create_language":
+            lang = await _language(call.from_user.id)
+            async with db.acquire() as c:
+                await c.execute("UPDATE master_user_language SET language=$2 WHERE user_id=$1", call.from_user.id, "hi" if lang == "en" else "en")
+            await _show_create_instructions(call.message, call.from_user.id)
         elif action == "support":
             support = await get_setting("customer_support")
             await call.message.edit_text(support, reply_markup=kb([[btn("Back", "catalog:home")]]))
@@ -1669,16 +1713,13 @@ def master_router(owner_id, dispatcher, master_bot):
             limit = await _customer_bot_limit(call.from_user.id, call.from_user.username)
             if limit["used"] >= limit["max_bots"]:
                 await call.message.edit_text(
-                    f"You have reached your Child Bot limit ({limit['max_bots']}). Contact Customer Support to request an increase.",
-                    reply_markup=kb([[btn("Customer Support", "catalog:support")], [btn("Back", "catalog:home")]])
+                    f"You have reached your Child Bot limit ({limit['max_bots']}). Contact Help to request an increase.",
+                    reply_markup=kb([[btn("Help", "catalog:support")], [btn("Back", "catalog:home")]])
                 )
             else:
                 await state.clear()
                 await state.set_state(MasterFlow.child_token)
-                await call.message.edit_text(
-                    "CREATE CHILD BOT\n\n1. Open @BotFather in Telegram.\n2. Create a new bot using /newbot.\n3. Copy the HTTP API token provided by BotFather.\n4. Send that token here.\n\nNever share your token with anyone else. GarD stores it encrypted.",
-                    reply_markup=kb([[btn("Cancel", "catalog:home")]])
-                )
+                await _show_create_instructions(call.message, call.from_user.id)
         await call.answer()
 
     @router.callback_query(F.data == "child:support")
