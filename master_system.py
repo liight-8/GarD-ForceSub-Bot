@@ -435,8 +435,9 @@ async def _show_feature_list(target):
     buttons = [btn(x["title"], f"catalog:feature:{x['slug']}") for x in features]
     for i in range(0, len(buttons), 2):
         rows.append(buttons[i:i+2])
-    if not rows:
-        rows.append([btn("No features available", "catalog:features")])
+    if not buttons:
+        await target.edit_text("FEATURES\n\nNo features are currently available.", reply_markup=kb([[btn("Back", "catalog:home")]]))
+        return
     rows.append([btn("Back", "catalog:home")])
     await target.edit_text("FEATURES\n\nSelect a feature to learn what it does and how to use it.", reply_markup=kb(rows))
 
@@ -1423,7 +1424,7 @@ def master_router(owner_id, dispatcher, master_bot):
         elif action == "support":
             await state.clear()
             support = await get_setting("customer_support")
-            await call.message.edit_text(f"CUSTOMER SUPPORT SETTINGS\n\nCurrent instructions:\n\n{support}", reply_markup=kb([
+            await call.message.edit_text(f"HELP SETTINGS\n\nCurrent instructions:\n\n{support}", reply_markup=kb([
                 [btn("Edit Instructions", "master:support_edit")],
                 [btn("Back", "master:customers")]
             ]))
