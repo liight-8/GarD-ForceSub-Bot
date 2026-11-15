@@ -645,13 +645,11 @@ async def _show_customers(target, page=0):
         """, page_size, page * page_size)
     total_pages = max(1, (total + page_size - 1) // page_size)
     buttons = []
-    for index, r in enumerate(rows):
+    for r in rows:
         buttons.append(btn(
             f"{r['owner_id']} | {r['bot_count']}/{r['max_bots']} bots",
             f"master:customer:{r['owner_id']}:{page}"
         ))
-        if len(buttons) % 2 == 0:
-            pass
     customer_rows = [buttons[i:i+2] for i in range(0, len(buttons), 2)]
     if rows:
         text = f"CUSTOMERS — {page + 1}/{total_pages}\\n\\nSelect a customer to view details."
