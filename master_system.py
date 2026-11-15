@@ -416,7 +416,7 @@ async def master_start(message: Message, state: FSMContext = None):
     if state:
         await state.clear()
     await message.answer(
-        "WELCOME\\n\\nExplore the available features, get help, or create your own bot.",
+        "WELCOME\n\nExplore the available features, get help, or create your own bot.",
         reply_markup=kb([
             [btn("Features", "catalog:features"), btn("Help", "catalog:support")],
             [btn("✨ Create ✨", "catalog:create")],
@@ -438,7 +438,7 @@ async def _show_feature_list(target):
     if not rows:
         rows.append([btn("No features available", "catalog:features")])
     rows.append([btn("Back", "catalog:home")])
-    await target.edit_text("FEATURES\\n\\nSelect a feature to learn what it does and how to use it.", reply_markup=kb(rows))
+    await target.edit_text("FEATURES\n\nSelect a feature to learn what it does and how to use it.", reply_markup=kb(rows))
 
 async def _show_feature_page(target, user_id, slug):
     if slug not in FEATURES:
@@ -462,20 +462,20 @@ async def _show_create_instructions(target, user_id):
     lang = await _language(user_id)
     if lang == "hi":
         body = (
-            "नया CHILD BOT बनाएं\\n\\n"
-            "1. Telegram में @BotFather खोलें।\\n"
-            "2. /newbot भेजकर नया Bot बनाएं।\\n"
-            "3. BotFather द्वारा दिया गया HTTP API Token कॉपी करें।\\n"
-            "4. पूरा Token यहाँ भेजें।\\n\\n"
+            "नया CHILD BOT बनाएं\n\n"
+            "1. Telegram में @BotFather खोलें।\n"
+            "2. /newbot भेजकर नया Bot बनाएं।\n"
+            "3. BotFather द्वारा दिया गया HTTP API Token कॉपी करें।\n"
+            "4. पूरा Token यहाँ भेजें।\n\n"
             "सुरक्षा: अपना Token किसी के साथ साझा न करें। GarD इसे encrypted रूप में store करता है।"
         )
     else:
         body = (
-            "CREATE CHILD BOT\\n\\n"
-            "1. Open @BotFather in Telegram.\\n"
-            "2. Create a new bot using /newbot.\\n"
-            "3. Copy the HTTP API token provided by BotFather.\\n"
-            "4. Send the complete token here.\\n\\n"
+            "CREATE CHILD BOT\n\n"
+            "1. Open @BotFather in Telegram.\n"
+            "2. Create a new bot using /newbot.\n"
+            "3. Copy the HTTP API token provided by BotFather.\n"
+            "4. Send the complete token here.\n\n"
             "Security: Never share your token with anyone else. GarD stores it encrypted."
         )
     await target.edit_text(
@@ -488,7 +488,7 @@ async def _show_create_instructions(target, user_id):
 
 async def _catalog_page(target, user_id):
     await target.edit_text(
-        "WELCOME\\n\\nExplore the available features, get help, or create your own bot.",
+        "WELCOME\n\nExplore the available features, get help, or create your own bot.",
         reply_markup=kb([
             [btn("Features", "catalog:features"), btn("Help", "catalog:support")],
             [btn("✨ Create ✨", "catalog:create")],
