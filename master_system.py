@@ -458,7 +458,7 @@ async def _show_feature_list(target, user_id):
     if len(lines) == 2:
         lines.append("No features are currently available.")
     await target.edit_text(
-        "\\n".join(lines).strip(),
+        "\n".join(lines).strip(),
         reply_markup=kb([
             [btn("Language - 🇬🇧" if lang == "en" else "Language - 🇮🇳", "catalog:features_language")],
             [btn("Back", "catalog:home")],
@@ -649,13 +649,13 @@ async def _show_customers(target, page=0):
         r = rows[0]
         buttons.append([btn(f"Open Customer: {r['owner_id']}", f"master:customer:{r['owner_id']}:{page}")])
         text = (
-            f"CUSTOMERS — {page + 1}/{total_pages}\\n\\n"
-            f"Telegram ID: {r['owner_id']}\\n"
-            f"Username: @{r['username'] or 'No username'}\\n"
+            f"CUSTOMERS — {page + 1}/{total_pages}\n\n"
+            f"Telegram ID: {r['owner_id']}\n"
+            f"Username: @{r['username'] or 'No username'}\n"
             f"Child Bots: {r['bot_count']}/{r['max_bots']}"
         )
     else:
-        text = "CUSTOMERS\\n\\nNo customers yet."
+        text = "CUSTOMERS\n\nNo customers yet."
     nav = []
     if page > 0:
         nav.append(btn("Back", f"master:customers:{page-1}"))
@@ -681,7 +681,7 @@ async def _show_customer(target, owner_id, page=0):
     if not r:
         return await target.edit_text("Customer not found.", reply_markup=kb([[btn("Back", f"master:customers:{page}")]]))
     await target.edit_text(
-        f"CUSTOMER PROFILE\\n\\nTelegram ID: {r['owner_id']}\\nUsername: @{r['username'] or 'No username'}\\nChild Bots: {r['bot_count']}\\nBot Limit: {r['max_bots']}\\nCreated: {r['created_at'].astimezone(IST).strftime('%d %b %Y')}",
+        f"CUSTOMER PROFILE\n\nTelegram ID: {r['owner_id']}\nUsername: @{r['username'] or 'No username'}\nChild Bots: {r['bot_count']}\nBot Limit: {r['max_bots']}\nCreated: {r['created_at'].astimezone(IST).strftime('%d %b %Y')}",
         reply_markup=kb([
             [btn("Increase Limit +1", f"master:limit:+:{owner_id}:{page}"), btn("Decrease Limit -1", f"master:limit:-:{owner_id}:{page}")],
             [btn("Help Settings", "master:support")],
