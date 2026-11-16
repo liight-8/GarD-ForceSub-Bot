@@ -532,12 +532,12 @@ async def _customer_bot_limit(owner_id, username=None):
         """, owner_id)
         return dict(row)
 
-async def _save_child_bot(owner_id, username, token, bot_id, first_name):
+async def _save_child_bot(owner_id, owner_username, token, bot_id, first_name, bot_username):
     async with db.acquire() as c:
         async with c.transaction():
             await c.execute(
                 "INSERT INTO master_customers(owner_id,username) VALUES($1,$2) ON CONFLICT(owner_id) DO UPDATE SET username=COALESCE(EXCLUDED.username,master_customers.username)",
-                owner_id, username
+                owner_id, owner_username
             )
             row = await c.fetchrow("SELECT max_bots FROM master_customers WHERE owner_id=$1 FOR UPDATE", owner_id)
             count = await c.fetchval("SELECT COUNT(*) FROM master_child_bots WHERE owner_id=$1", owner_id)
@@ -546,11 +546,13 @@ async def _save_child_bot(owner_id, username, token, bot_id, first_name):
             exists = await c.fetchval("SELECT 1 FROM master_child_bots WHERE bot_id=$1", bot_id)
             if exists:
                 raise ValueError("This bot is already registered.")
+            # master_child_bots.username is the Child Bot's username and is NOT NULL.
+            # The customer's Telegram username is optional and belongs in master_customers.
             await c.execute("""
                 INSERT INTO master_child_bots(bot_id,owner_id,username,first_name,token_encrypted)
                 VALUES($1,$2,$3,$4,$5)
-            """, bot_id, owner_id, username, first_name, encrypt_token(token))
-    await _log(owner_id, "child_bot_created", {"bot_id": bot_id, "username": username})
+            """, bot_id, owner_id, bot_username, first_name, encrypt_token(token))
+    await _log(owner_id, "child_bot_created", {"bot_id": bot_id, "username": bot_username})
 
 async def _bot_channels(bot_id, owner_id, child_bot):
     names = []
@@ -1734,7 +1736,7 @@ def master_router(owner_id, dispatcher, master_bot):
             stage = "database_registration"
             await _save_child_bot(
                 message.from_user.id, message.from_user.username,
-                token, me.id, me.first_name
+                token, me.id, me.first_name, me.username
             )
 
             stage = "child_runtime_start"
