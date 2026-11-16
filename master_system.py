@@ -19,7 +19,7 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.context import FSMContext
 from aiogram.exceptions import (
     TelegramRetryAfter, TelegramForbiddenError, TelegramBadRequest,
-    TelegramNetworkError
+    TelegramNetworkError, TelegramUnauthorizedError
 )
 
 import database as db
@@ -1694,44 +1694,119 @@ def master_router(owner_id, dispatcher, master_bot):
             return
         if message.chat.type != "private":
             return await message.reply("Send Child Bot tokens only in the private chat with the Master Bot.")
+
         token = (message.text or "").strip()
         if token.lower() == "/cancel":
             await state.clear()
             return await _catalog_page(message, message.from_user.id)
-        if len(token) < 30 or ":" not in token:
-            return await message.answer("This does not look like a valid BotFather token. Send the complete token or /cancel.")
+
+        # Never leave a BotFather credential sitting in the chat history.
+        with suppress(Exception):
+            await message.delete()
+
+        if len(token) < 30 or token.count(":") != 1 or not token.split(":", 1)[0].isdigit():
+            return await message.answer(
+                "Token format looks incorrect. Copy the complete HTTP API token from BotFather and send it again."
+            )
+
         limit = await _customer_bot_limit(message.from_user.id, message.from_user.username)
         if limit["used"] >= limit["max_bots"]:
             await state.clear()
-            return await message.answer(f"Your Child Bot limit is {limit['max_bots']}. Contact support to request an increase.")
+            return await message.answer(
+                f"Your Child Bot limit is {limit['max_bots']}. Contact support to request an increase."
+            )
+
         candidate = None
+        stage = "telegram_validation"
         try:
-            candidate = Bot(token)
+            # Validate the credential directly against Telegram before touching
+            # tenant/database state. Strip whitespace but otherwise preserve it.
+            candidate = Bot(token=token)
             me = await candidate.get_me()
             if not me.is_bot or not me.username:
-                raise ValueError("BotFather token is not valid.")
+                raise ValueError("Telegram did not return a valid bot account.")
             if _master_bot and me.id == _master_bot.id:
                 raise ValueError("You cannot register the Master Bot as a Child Bot.")
+
+            stage = "tenant_setup"
             await db.ensure_tenant_schema(me.id, message.from_user.id, candidate)
-            await _save_child_bot(message.from_user.id, message.from_user.username, token, me.id, me.first_name)
+
+            stage = "database_registration"
+            await _save_child_bot(
+                message.from_user.id, message.from_user.username,
+                token, me.id, me.first_name
+            )
+
+            stage = "child_runtime_start"
             started = await start_child_runtime(me.id, message.from_user.id, token)
             await state.clear()
             if not started:
-                return await message.answer("The bot was registered but could not start. Please contact support.")
-            with suppress(Exception):
-                await message.delete()
+                log.error(
+                    "Child Bot %s passed Telegram validation and was saved, "
+                    "but its runtime failed to start (customer=%s).",
+                    me.id, message.from_user.id
+                )
+                return await message.answer(
+                    "Token verified and bot registered, but the bot could not start. "
+                    "Please contact support; your registration is saved."
+                )
+
             await message.answer(
-                f"CHILD BOT CREATED\n\nUsername: @{me.username}\nBot link: https://t.me/{me.username}\nBot limit: {limit['used']+1}/{limit['max_bots']}\n\nOpen your Child Bot and press /start to access its Owner Panel.",
+                f"CHILD BOT CREATED\n\nUsername: @{me.username}\n"
+                f"Bot link: https://t.me/{me.username}\n"
+                f"Bot limit: {limit['used']+1}/{limit['max_bots']}\n\n"
+                "Open your Child Bot and press /start to access its Owner Panel.",
                 reply_markup=kb([[btn("Back to Features", "catalog:home")]])
+            )
+        except TelegramUnauthorizedError:
+            log.warning(
+                "Child Bot token rejected by Telegram (customer=%s).",
+                message.from_user.id
+            )
+            await message.answer(
+                "Telegram rejected this token. It may be revoked, incomplete, or copied incorrectly. "
+                "Generate a fresh token with BotFather and send the complete token."
+            )
+        except TelegramNetworkError:
+            log.exception(
+                "Telegram network error during Child Bot registration (customer=%s, stage=%s).",
+                message.from_user.id, stage
+            )
+            await message.answer(
+                "Could not reach Telegram to verify the token. Please try again in a minute."
             )
         except ValueError as exc:
             await message.answer(str(exc))
-        except Exception:
-            log.exception("Child Bot registration failed for customer %s", message.from_user.id)
-            await message.answer("Could not validate or register this token. Check that it is correct and try again.")
+        except Exception as exc:
+            log.exception(
+                "Child Bot registration failed (customer=%s, stage=%s, error_type=%s).",
+                message.from_user.id, stage, type(exc).__name__
+            )
+            if stage == "telegram_validation":
+                reply = (
+                    "Could not verify this token with Telegram. Check that it is the complete, "
+                    "current token from BotFather and try again."
+                )
+            elif stage == "tenant_setup":
+                reply = (
+                    "Telegram accepted your token, but the server could not prepare this bot's "
+                    "database. The issue is on our server, not your token. Please try again later."
+                )
+            elif stage == "database_registration":
+                reply = (
+                    "Telegram accepted your token, but the server could not save the bot registration. "
+                    "Please contact support; do not keep generating new tokens."
+                )
+            else:
+                reply = (
+                    "The token was accepted, but an internal error occurred while starting the bot. "
+                    "Please contact support; do not generate another token."
+                )
+            await message.answer(reply)
         finally:
             if candidate is not None:
-                await candidate.session.close()
+                with suppress(Exception):
+                    await candidate.session.close()
 
     @router.callback_query(F.data.startswith("catalog:"))
     async def catalog_callbacks(call: CallbackQuery, state: FSMContext):
