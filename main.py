@@ -1402,9 +1402,15 @@ async def main():
     await db.init_db()
     await db.init_access_tables()
     await db.ensure_owner_share_token(OWNER_ID, __import__("secrets").token_urlsafe(12))
-    for admin_id in await db.get_active_admin_ids():
+    active_admin_ids = await db.get_active_admin_ids()
+    for admin_id in active_admin_ids:
         await db.ensure_tenant_schema(admin_id, admin_id, bot)
     await init_link_rotate_tables()
+    # Backfill channel/invite ownership before processing updates. Any duplicate
+    # assignment across workspaces stops startup rather than risking data leakage.
+    await db.rebuild_owner_routes(OWNER_ID, None)
+    for admin_id in active_admin_ids:
+        await db.rebuild_owner_routes(admin_id, admin_id)
     # Revoke old member_limit=1 links from earlier versions before enabling
     # the new Main Channel Join Request workflow.
     await revoke_saved_main_invites(strict=True, legacy_only=True)
