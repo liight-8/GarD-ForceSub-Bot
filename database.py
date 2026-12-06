@@ -482,9 +482,14 @@ async def save_user_message(user_id, chat_id, message_id):
             await c.execute("""
                 INSERT INTO public.gard_message_routes(chat_id, message_id, user_id, owner_id)
                 VALUES($1, $2, $3, $4)
-                ON CONFLICT(chat_id, message_id) DO UPDATE SET
-                    user_id=EXCLUDED.user_id, owner_id=EXCLUDED.owner_id
+                ON CONFLICT(chat_id, message_id) DO NOTHING
             """, int(chat_id), int(message_id), int(user_id), int(owner_id))
+            saved_owner = await c.fetchval(
+                "SELECT owner_id FROM public.gard_message_routes WHERE chat_id=$1 AND message_id=$2",
+                int(chat_id), int(message_id)
+            )
+            if saved_owner is None or int(saved_owner) != int(owner_id):
+                raise RuntimeError("Telegram message is already bound to another GarD workspace.")
 
 
 async def get_user_message(user_id):
@@ -1596,9 +1601,16 @@ async def rebuild_owner_routes(owner_id, tenant_id=None):
                     await c.execute("""
                         INSERT INTO public.gard_message_routes(chat_id, message_id, user_id, owner_id)
                         VALUES($1, $2, $3, $4)
-                        ON CONFLICT(chat_id, message_id) DO UPDATE SET
-                            user_id=EXCLUDED.user_id, owner_id=EXCLUDED.owner_id
+                        ON CONFLICT(chat_id, message_id) DO NOTHING
                     """, item["chat_id"], item["message_id"], item["user_id"], owner_id)
+                    saved_owner = await c.fetchval(
+                        "SELECT owner_id FROM public.gard_message_routes WHERE chat_id=$1 AND message_id=$2",
+                        item["chat_id"], item["message_id"]
+                    )
+                    if saved_owner is None or int(saved_owner) != owner_id:
+                        raise RuntimeError(
+                            f"Telegram message {item['message_id']} is mapped to multiple workspaces."
+                        )
 
 
 async def get_all_started_user_ids():
