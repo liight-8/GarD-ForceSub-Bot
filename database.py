@@ -562,7 +562,7 @@ async def get_user_page(page=1, page_size=10):
     offset = (page - 1) * page_size
     async with acquire() as c:
         owner_id = current_owner_id()
-        where = " WHERE user_id <> $3" if owner_id is not None else ""
+        where = " WHERE ($3::bigint IS NULL OR user_id <> $3)"
         if current_tenant_id() is not None:
             where += (" AND" if where else " WHERE") + " started_bot=TRUE"
         total = await c.fetchval("SELECT COUNT(*) FROM gard_users" + where, owner_id)
