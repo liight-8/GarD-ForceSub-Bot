@@ -531,39 +531,49 @@ def hourly_post_router(bot: Bot, owner_id: int) -> Router:
 
 
 async def hourly_post_worker(bot: Bot):
+    """Process each owner's isolated Hourly Post schema independently."""
     while True:
-        if db.current_tenant_id() is not None and not db.is_feature_published("hourly_post"):
-            await asyncio.sleep(5)
-            continue
         try:
-            due_posts = await db.get_due_hourly_posts()
-            for post in due_posts:
-                post_id = post["post_id"]
+            main_owner_id = db.current_data_owner_id()
+            owners = [(None, main_owner_id)]
+            owners.extend((user_id, user_id) for user_id in await db.get_active_admin_ids())
+            for tenant_id, owner_id in owners:
+                feature_token = db.set_published_features(
+                    ("strict_entry", "link_rotate", "hourly_post", "request_approval")
+                    if tenant_id is not None else ()
+                )
                 try:
-                    links = post.get("link_buttons") or []
-                    markup = None
-                    if links:
-                        rows = [[InlineKeyboardButton(text=x["text"], url=x["url"])] for x in links]
-                        markup = InlineKeyboardMarkup(inline_keyboard=rows)
-                    message_ids = post.get("message_ids") or []
-                    if not message_ids:
-                        await db.finish_hourly_post(post_id, None)
-                        continue
-                    for index, message_id in enumerate(message_ids):
-                        await db.current_bot(bot).copy_message(
-                            int(post["channel_id"]),
-                            int(post["source_chat"]),
-                            int(message_id),
-                            reply_markup=markup if index == len(message_ids) - 1 else None
-                        )
-                    if post["feature"] == "interval":
-                        next_run = datetime.now(IST) + timedelta(minutes=int(post["interval_minutes"]))
-                        await db.finish_hourly_post(post_id, next_run)
-                    else:
-                        await db.finish_hourly_post(post_id, None)
-                except Exception:
-                    log.exception("Hourly Post delivery failed for post %s", post_id)
-                    await db.finish_hourly_post(post_id, datetime.now(IST) + timedelta(minutes=1))
+                    async with db.tenant_context(tenant_id, owner_id, bot):
+                        due_posts = await db.get_due_hourly_posts()
+                        for post in due_posts:
+                            post_id = post["post_id"]
+                            try:
+                                links = post.get("link_buttons") or []
+                                markup = None
+                                if links:
+                                    rows = [[InlineKeyboardButton(text=x["text"], url=x["url"])] for x in links]
+                                    markup = InlineKeyboardMarkup(inline_keyboard=rows)
+                                message_ids = post.get("message_ids") or []
+                                if not message_ids:
+                                    await db.finish_hourly_post(post_id, None)
+                                    continue
+                                for index, message_id in enumerate(message_ids):
+                                    await db.current_bot(bot).copy_message(
+                                        int(post["channel_id"]),
+                                        int(post["source_chat"]),
+                                        int(message_id),
+                                        reply_markup=markup if index == len(message_ids) - 1 else None
+                                    )
+                                if post["feature"] == "interval":
+                                    next_run = datetime.now(IST) + timedelta(minutes=int(post["interval_minutes"]))
+                                    await db.finish_hourly_post(post_id, next_run)
+                                else:
+                                    await db.finish_hourly_post(post_id, None)
+                            except Exception:
+                                log.exception("Hourly Post delivery failed for owner %s, post %s", owner_id, post_id)
+                                await db.finish_hourly_post(post_id, datetime.now(IST) + timedelta(minutes=1))
+                finally:
+                    db.reset_published_features(feature_token)
         except asyncio.CancelledError:
             raise
         except Exception:
