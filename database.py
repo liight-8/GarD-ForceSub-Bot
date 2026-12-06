@@ -1479,16 +1479,23 @@ async def get_owner_for_channel(channel_id):
             return int(value) if value is not None else None
 
 
-async def get_owner_for_message(chat_id, message_id, user_id):
+async def get_owner_for_message(chat_id, message_id, user_id=None):
     async with tenant_context(None, None):
         async with acquire() as c:
             value = await c.fetchval("""
-                SELECT r.owner_id
-                FROM public.gard_message_routes r
-                JOIN public.gard_owner_share_tokens t ON t.owner_id=r.owner_id AND t.active=TRUE
-                WHERE r.chat_id=$1 AND r.message_id=$2 AND r.user_id=$3
-            """, int(chat_id), int(message_id), int(user_id))
+                SELECT owner_id FROM public.gard_message_routes
+                WHERE chat_id=$1 AND message_id=$2
+            """, int(chat_id), int(message_id))
             return int(value) if value is not None else None
+
+
+async def is_owner_link_active(owner_id):
+    async with tenant_context(None, None):
+        async with acquire() as c:
+            return bool(await c.fetchval(
+                "SELECT 1 FROM public.gard_owner_share_tokens WHERE owner_id=$1 AND active=TRUE",
+                int(owner_id)
+            ))
 
 
 async def get_owner_for_invite(invite_link):
