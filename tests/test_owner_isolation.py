@@ -105,12 +105,14 @@ def test_postgres_workspaces_and_channel_routes_are_isolated():
                 assert await db.claim_channel_route(channel_id, "test") is True
 
             async with db.tenant_context(owner_b, owner_b):
+                await db.add_admin_access(owner_b, "owner_b", "Owner B", "test-owner-b-token")
                 await db.save_user(audience_b, "audience_b", "Audience B", started=True)
                 assert await db.get_user(audience_b) is not None
                 assert await db.get_user(audience_a) is None
                 assert await db.claim_channel_route(channel_id, "test") is False
 
             async with db.tenant_context(None, main_owner):
+                assert await db.get_all_started_user_ids() == [audience_a, audience_b]
                 assert await db.get_user(audience_a) is None
                 assert await db.get_user(audience_b) is None
                 assert await db.get_owner_for_channel(channel_id) == owner_a
@@ -119,6 +121,7 @@ def test_postgres_workspaces_and_channel_routes_are_isolated():
             async with db.tenant_context(None, main_owner):
                 assert await db.deactivate_admin_access(owner_a) is True
                 assert await db.is_owner_link_active(owner_a) is False
+                assert await db.get_all_started_user_ids() == [audience_b]
                 # Old callbacks stay pinned to the revoked workspace and cannot
                 # fall back to another owner's active route.
                 assert await db.get_owner_for_message(audience_a, 12345) == owner_a
