@@ -134,7 +134,9 @@ class TenantMiddleware(BaseMiddleware):
                     owner_id = await db.get_owner_for_share_token(parts[1].strip())
                     if owner_id is not None and user_id is not None:
                         await db.set_audience_route(user_id, owner_id)
-                if owner_id is None and user_id is not None:
+                    elif owner_id is None:
+                        blocked_route = True
+                if not blocked_route and owner_id is None and user_id is not None:
                     owner_id = await db.get_audience_route(user_id)
             elif user_id is not None:
                 owner_id = await db.get_audience_route(user_id)
@@ -146,6 +148,10 @@ class TenantMiddleware(BaseMiddleware):
             callback = getattr(update, "callback_query", None)
             if callback:
                 await callback.answer("This workspace access is disabled.", show_alert=True)
+            elif message is not None:
+                await message.answer(
+                    "This audience link is invalid or disabled. Please ask the channel owner for a fresh link."
+                )
             return None
 
         tenant_id = None if owner_id in (None, self.main_owner_id) else int(owner_id)
