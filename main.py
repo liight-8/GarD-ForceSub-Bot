@@ -1400,7 +1400,7 @@ dp.include_router(link_rotate_router(bot, OWNER_ID))
 async def main():
     await db.init_db()
     await db.init_access_tables()
-    await db.ensure_owner_share_token(OWNER_ID, __import__("secrets").token_urlsafe(12))
+    await db.ensure_owner_share_token(OWNER_ID, secrets.token_urlsafe(12))
     all_admin_ids = await db.get_all_admin_ids()
     active_admin_ids = await db.get_active_admin_ids()
     for admin_id in all_admin_ids:
@@ -1416,6 +1416,9 @@ async def main():
     # Revoke old member_limit=1 links from earlier versions before enabling
     # the new Main Channel Join Request workflow.
     await revoke_saved_main_invites(strict=True, legacy_only=True)
+    for admin_id in active_admin_ids:
+        async with db.tenant_context(admin_id, admin_id, bot):
+            await revoke_saved_main_invites(strict=True, legacy_only=True)
 
     runner = await run_http()
     hourly_task = asyncio.create_task(hourly_post_worker(bot))
