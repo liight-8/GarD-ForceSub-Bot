@@ -93,11 +93,9 @@ class TenantMiddleware(BaseMiddleware):
         owner_id = None
 
         try:
-            if user_id == self.main_owner_id:
-                owner_id = self.main_owner_id
-            elif user_id is not None and await db.is_admin_access(user_id):
-                owner_id = user_id
-            elif join_request is not None:
+            # Channel events must resolve from the channel/invite owner first.
+            # The Telegram user who triggered the event may be an admin of a different workspace.
+            if join_request is not None:
                 invite = getattr(join_request, "invite_link", None)
                 invite_url = getattr(invite, "invite_link", None) if invite else None
                 owner_id = await db.get_owner_for_invite(invite_url)
@@ -105,6 +103,10 @@ class TenantMiddleware(BaseMiddleware):
                     owner_id = await db.get_owner_for_channel(join_request.chat.id)
             elif member_update is not None:
                 owner_id = await db.get_owner_for_channel(member_update.chat.id)
+            elif user_id == self.main_owner_id:
+                owner_id = self.main_owner_id
+            elif user_id is not None and await db.is_admin_access(user_id):
+                owner_id = user_id
             elif message is not None:
                 text = (message.text or "").strip()
                 parts = text.split(maxsplit=1)
