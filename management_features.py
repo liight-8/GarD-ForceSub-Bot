@@ -105,11 +105,12 @@ def feature_router(bot: Bot, owner_id: int) -> Router:
             name = item["first_name"] or "No name"
             username = f"@{item['username']}" if item["username"] else "No username"
             status = "Blocked" if item["is_blocked"] else "Active"
+            activity = "Started bot" if item.get("started_bot") else "Join request only"
             text += (
                 f"{name} | {username}\n"
                 f"User ID: {item['user_id']}\n"
                 f"Workspace: {owner_label}\n"
-                f"Status: {status}\n\n"
+                f"Status: {status} · {activity}\n\n"
             )
             rows.append([button(f"{item['user_id']} · {owner_label}", f"stats_all_profile:{item['owner_id']}:{item['user_id']}")])
         if not selected:
@@ -171,7 +172,8 @@ def feature_router(bot: Bot, owner_id: int) -> Router:
             f"First Name: {user['first_name'] or 'Not set'}\n"
             f"Workspace: {workspace}\n"
             f"Registration Date: {fmt_date(user['joined_at'])}\n"
-            f"Account Status: {'Blocked' if user['is_blocked'] else 'Active'}",
+            f"Account Status: {'Blocked' if user['is_blocked'] else 'Active'}\n"
+            f"Bot Status: {'Started' if user.get('started_bot') else 'Join request only'}",
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                 [button("Back to All Users", "stats_all_users")]
             ])
