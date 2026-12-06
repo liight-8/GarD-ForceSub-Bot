@@ -76,10 +76,6 @@ bot = Bot(BOT_TOKEN)
 dp = Dispatcher(storage=TenantMemoryStorage())
 dp.update.outer_middleware(TenantMiddleware(OWNER_ID, bot))
 
-# Prevent overlapping decline operations. One request is processed at a time.
-decline_lock = asyncio.Lock()
-
-
 class Flow(StatesGroup):
     channel_id = State()
     force_link = State()
