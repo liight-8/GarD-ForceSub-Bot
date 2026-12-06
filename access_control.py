@@ -177,10 +177,11 @@ def access_router(bot: Bot, main_owner_id: int) -> Router:
 
     async def _show_home(message):
         users = await db.get_admin_access_users()
-        active = [item for item in users if item["active"]]
+        active_count = sum(1 for item in users if item["active"])
         rows = []
-        for item in active:
-            label = f"{item['first_name'] or 'User'} · {item['user_id']}"
+        for item in users:
+            status = "Active" if item["active"] else "Revoked"
+            label = f"{item['first_name'] or 'User'} · {item['user_id']} · {status}"
             rows.append([_button(label[:60], f"newuser:view:{item['user_id']}")])
         rows.extend([
             [_button("Add New User", "newuser:add")],
@@ -189,7 +190,7 @@ def access_router(bot: Bot, main_owner_id: int) -> Router:
         ])
         text = (
             "NEW USER ACCESS\n\n"
-            f"Authorized users: {len(active)}\n\n"
+            f"Authorized users: {active_count}\n\n"
             "Each user has a separate database, channel setup, instructions, posts and audience. "
             "They cannot view or change another user's data."
         )
