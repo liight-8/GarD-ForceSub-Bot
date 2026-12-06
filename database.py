@@ -1616,6 +1616,59 @@ async def get_all_audience_users():
     return result
 
 
+async def get_owner_workspace_snapshot(owner_id):
+    main_owner_id = current_data_owner_id()
+    if main_owner_id is None or current_tenant_id() is not None or current_owner_id() != main_owner_id:
+        raise PermissionError("Only the Main Owner can inspect workspace settings.")
+    owner_id = int(owner_id)
+    if owner_id != main_owner_id and owner_id not in await get_all_admin_ids():
+        return None
+    tenant_id = None if owner_id == main_owner_id else owner_id
+    async with tenant_context(tenant_id, owner_id):
+        async with acquire() as c:
+            force_channels = await c.fetch("""
+                SELECT channel_id, channel_name, invite_link
+                FROM gard_channels WHERE channel_type='force'
+                ORDER BY position, channel_id
+            """)
+            request_channels = await c.fetch("""
+                SELECT channel_id, channel_name, invite_link
+                FROM gard_request_approval_channels ORDER BY added_at, channel_id
+            """)
+            link_channels = await c.fetch("""
+                SELECT channel_id, channel_name, channel_type, current_invite_link
+                FROM gard_link_rotate_channels ORDER BY added_at, channel_id
+            """)
+            hourly_channels = await c.fetch("""
+                SELECT DISTINCT channel_id, channel_name
+                FROM (
+                    SELECT channel_id, channel_name FROM gard_hourly_channels
+                    UNION
+                    SELECT channel_id, channel_name FROM gard_hourly_feature_channels
+                ) channels ORDER BY channel_id
+            """)
+            settings_rows = await c.fetch("SELECT key, value FROM gard_settings ORDER BY key")
+            audience_count = await c.fetchval(
+                "SELECT COUNT(*) FROM gard_users WHERE user_id <> $1",
+                owner_id
+            )
+            hourly_post_count = await c.fetchval("SELECT COUNT(*) FROM gard_hourly_posts")
+            link_post_count = await c.fetchval("SELECT COUNT(*) FROM gard_link_rotate_posts")
+            request_count = await c.fetchval("SELECT COUNT(*) FROM gard_requests")
+            return {
+                "owner_id": owner_id,
+                "audience_count": int(audience_count or 0),
+                "force_channels": [dict(row) for row in force_channels],
+                "request_channels": [dict(row) for row in request_channels],
+                "link_channels": [dict(row) for row in link_channels],
+                "hourly_channels": [dict(row) for row in hourly_channels],
+                "settings": {row["key"]: row["value"] for row in settings_rows},
+                "hourly_post_count": int(hourly_post_count or 0),
+                "link_post_count": int(link_post_count or 0),
+                "request_count": int(request_count or 0),
+            }
+
+
 async def get_audience_user_for_owner(owner_id, user_id):
     main_owner_id = current_data_owner_id()
     if main_owner_id is None or current_tenant_id() is not None or current_owner_id() != main_owner_id:
