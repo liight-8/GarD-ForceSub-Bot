@@ -1407,6 +1407,7 @@ async def main():
     await db.ensure_owner_share_token(OWNER_ID, __import__("secrets").token_urlsafe(12))
     active_admin_ids = await db.get_active_admin_ids()
     for admin_id in active_admin_ids:
+        await db.ensure_owner_share_token(admin_id, __import__("secrets").token_urlsafe(12))
         await db.ensure_tenant_schema(admin_id, admin_id, bot)
     await init_link_rotate_tables()
     # Backfill channel/invite ownership before processing updates. Any duplicate
