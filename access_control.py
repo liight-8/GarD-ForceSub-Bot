@@ -91,6 +91,7 @@ class TenantMiddleware(BaseMiddleware):
 
         user_id = int(user.id) if user else None
         owner_id = None
+        blocked_route = False
 
         try:
             # Channel events must resolve from the channel/invite owner first.
@@ -107,15 +108,20 @@ class TenantMiddleware(BaseMiddleware):
                 callback_message = update.callback_query.message
                 callback_chat = getattr(callback_message, "chat", None)
                 callback_message_id = getattr(callback_message, "message_id", None)
-                if callback_chat is not None and callback_message_id is not None and user_id is not None:
-                    owner_id = await db.get_owner_for_message(
+                if callback_chat is not None and callback_message_id is not None:
+                    message_owner = await db.get_owner_for_message(
                         callback_chat.id, callback_message_id, user_id
                     )
-                if owner_id is None and user_id == self.main_owner_id:
+                    if message_owner is not None:
+                        if await db.is_owner_link_active(message_owner):
+                            owner_id = message_owner
+                        else:
+                            blocked_route = True
+                if not blocked_route and owner_id is None and user_id == self.main_owner_id:
                     owner_id = self.main_owner_id
-                elif owner_id is None and user_id is not None and await db.is_admin_access(user_id):
+                elif not blocked_route and owner_id is None and user_id is not None and await db.is_admin_access(user_id):
                     owner_id = user_id
-                elif owner_id is None and user_id is not None:
+                elif not blocked_route and owner_id is None and user_id is not None:
                     owner_id = await db.get_audience_route(user_id)
             elif user_id == self.main_owner_id:
                 owner_id = self.main_owner_id
@@ -135,6 +141,12 @@ class TenantMiddleware(BaseMiddleware):
         except Exception:
             log.exception("Could not resolve owner context for Telegram update")
             owner_id = None
+
+        if blocked_route:
+            callback = getattr(update, "callback_query", None)
+            if callback:
+                await callback.answer("This workspace access is disabled.", show_alert=True)
+            return None
 
         tenant_id = None if owner_id in (None, self.main_owner_id) else int(owner_id)
         features_token = db.set_published_features(FEATURES if tenant_id is not None else ())
