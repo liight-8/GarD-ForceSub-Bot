@@ -1568,7 +1568,18 @@ async def get_audience_user_for_owner(owner_id, user_id):
                                user_id AS audience_user_id FROM gard_main_invites
                     ) configured
                 """)
+                messages = await c.fetch(
+                    "SELECT user_id, chat_id, message_id FROM gard_user_posts"
+                )
                 await c.execute("DELETE FROM public.gard_channel_routes WHERE owner_id=$1", owner_id)
+                await c.execute("DELETE FROM public.gard_message_routes WHERE owner_id=$1", owner_id)
+                for item in messages:
+                    await c.execute("""
+                        INSERT INTO public.gard_message_routes(chat_id, message_id, user_id, owner_id)
+                        VALUES($1, $2, $3, $4)
+                        ON CONFLICT(chat_id, message_id) DO UPDATE SET
+                            user_id=EXCLUDED.user_id, owner_id=EXCLUDED.owner_id
+                    """, item["chat_id"], item["message_id"], item["user_id"], owner_id)
                 await c.execute("DELETE FROM public.gard_invite_routes WHERE owner_id=$1", owner_id)
                 for item in channels:
                     await c.execute("""
