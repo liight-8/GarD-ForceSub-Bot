@@ -7,26 +7,37 @@ from dotenv import load_dotenv
 _tenant_bot_id = ContextVar("gard_tenant_bot_id", default=None)
 _current_owner_id = ContextVar("gard_current_owner_id", default=None)
 _current_bot = ContextVar("gard_current_bot", default=None)
-_published_features = set()
+_published_features = ContextVar("gard_published_features", default=frozenset())
 
 def set_published_features(slugs):
-    global _published_features
-    _published_features = set(slugs or [])
+    return _published_features.set(frozenset(slugs or []))
+
+def reset_published_features(token):
+    _published_features.reset(token)
 
 def set_feature_published(slug, published):
+    values = set(_published_features.get())
     if published:
-        _published_features.add(slug)
+        values.add(slug)
     else:
-        _published_features.discard(slug)
+        values.discard(slug)
+    _published_features.set(frozenset(values))
 
 def is_feature_published(slug):
-    return slug in _published_features
+    return slug in _published_features.get()
 
 def current_tenant_id():
     return _tenant_bot_id.get()
 
 def current_owner_id():
     return _current_owner_id.get()
+
+def current_data_owner_id():
+    value = current_owner_id()
+    if value is not None:
+        return int(value)
+    raw = os.getenv("OWNER_ID", "").strip()
+    return int(raw) if raw.isdigit() else None
 
 def current_bot(default=None):
     return _current_bot.get() or default
@@ -257,6 +268,11 @@ async def add_force_channel(channel_id, channel_name, invite_link):
             exists = await c.fetchval("SELECT 1 FROM gard_channels WHERE channel_id=$1", channel_id)
             if exists:
                 return False, "This channel is already configured."
+            if not await _register_channel_route(c, channel_id, "force"):
+                return False, "This channel is already assigned to another GarD user."
+            if not await _register_invite_route(c, invite_link, channel_id, "force"):
+                await _refresh_channel_route(c, channel_id)
+                return False, "This invite link is already assigned to another GarD user."
             await c.execute("""
                 INSERT INTO gard_channels(channel_id, channel_name, invite_link, channel_type, position)
                 VALUES($1, $2, $3, 'force', $4)
@@ -266,18 +282,38 @@ async def add_force_channel(channel_id, channel_name, invite_link):
 
 async def update_force_channel(channel_id, channel_name, invite_link):
     async with acquire() as c:
-        result = await c.execute("""
-            UPDATE gard_channels SET channel_name=$1, invite_link=$2
-            WHERE channel_id=$3 AND channel_type='force'
-        """, channel_name, invite_link, channel_id)
-        return result.endswith("1")
+        async with c.transaction():
+            old_link = await c.fetchval(
+                "SELECT invite_link FROM gard_channels WHERE channel_id=$1 AND channel_type='force'",
+                channel_id
+            )
+            if not old_link:
+                return False
+            if not await _register_channel_route(c, channel_id, "force"):
+                return False
+            if not await _register_invite_route(c, invite_link, channel_id, "force"):
+                return False
+            result = await c.execute("""
+                UPDATE gard_channels SET channel_name=$1, invite_link=$2
+                WHERE channel_id=$3 AND channel_type='force'
+            """, channel_name, invite_link, channel_id)
+            if result.endswith("1") and old_link != invite_link:
+                await _unregister_invite_route(c, old_link)
+            return result.endswith("1")
 
 
 async def remove_force_channel(channel_id):
     async with acquire() as c:
         async with c.transaction():
+            old_link = await c.fetchval(
+                "SELECT invite_link FROM gard_channels WHERE channel_id=$1 AND channel_type='force'",
+                channel_id
+            )
             await c.execute("DELETE FROM gard_channels WHERE channel_id=$1 AND channel_type='force'", channel_id)
             await c.execute("DELETE FROM gard_requests WHERE channel_id=$1", channel_id)
+            if old_link:
+                await _unregister_invite_route(c, old_link)
+            await _refresh_channel_route(c, channel_id)
             rows = await c.fetch("SELECT channel_id FROM gard_channels WHERE channel_type='force' ORDER BY position, channel_id")
             for i, r in enumerate(rows, 1):
                 await c.execute("UPDATE gard_channels SET position=$1 WHERE channel_id=$2", i, r["channel_id"])
@@ -286,6 +322,9 @@ async def remove_force_channel(channel_id):
 async def save_main_channel_config(channel_id, link):
     async with acquire() as c:
         async with c.transaction():
+            old_value = await c.fetchval("SELECT value FROM gard_settings WHERE key='main_channel_id'")
+            if not await _register_channel_route(c, channel_id, "main"):
+                return False
             await c.execute("""
                 INSERT INTO gard_settings(key, value) VALUES('main_channel_id', $1)
                 ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value
@@ -294,9 +333,13 @@ async def save_main_channel_config(channel_id, link):
                 INSERT INTO gard_settings(key, value) VALUES('main_link', $1)
                 ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value
             """, link)
-            # Revoke/forget links and pending requests tied to the previous Main Channel.
+            await c.execute("DELETE FROM public.gard_invite_routes WHERE owner_id=$1 AND route_kind='main_invite'",
+                            current_data_owner_id())
             await c.execute("DELETE FROM gard_main_invites")
             await c.execute("DELETE FROM gard_main_requests")
+            if old_value and old_value != str(channel_id):
+                await _refresh_channel_route(c, int(old_value))
+            return True
 
 
 async def get_main_channel_id():
@@ -316,9 +359,14 @@ async def get_main_channel_link():
 async def remove_main_channel_link():
     async with acquire() as c:
         async with c.transaction():
+            old_value = await c.fetchval("SELECT value FROM gard_settings WHERE key='main_channel_id'")
+            owner_id = current_data_owner_id()
             await c.execute("DELETE FROM gard_settings WHERE key IN ('main_link','main_channel_id')")
+            await c.execute("DELETE FROM public.gard_invite_routes WHERE owner_id=$1 AND route_kind='main_invite'", owner_id)
             await c.execute("DELETE FROM gard_main_invites")
             await c.execute("DELETE FROM gard_main_requests")
+            if old_value:
+                await _refresh_channel_route(c, int(old_value))
 
 
 async def get_all_main_invites():
@@ -351,20 +399,30 @@ async def get_user_main_invite_mode(user_id, channel_id):
 
 async def save_user_main_invite(user_id, channel_id, invite_link, mode="request"):
     async with acquire() as c:
-        await c.execute("""
-            INSERT INTO gard_main_invites(user_id, channel_id, invite_link, invite_mode)
-            VALUES($1, $2, $3, $4)
-            ON CONFLICT(user_id) DO UPDATE SET
-                channel_id=EXCLUDED.channel_id,
-                invite_link=EXCLUDED.invite_link,
-                invite_mode=EXCLUDED.invite_mode,
-                created_at=NOW()
-        """, user_id, channel_id, invite_link, mode)
+        async with c.transaction():
+            old_link = await c.fetchval("SELECT invite_link FROM gard_main_invites WHERE user_id=$1", user_id)
+            if not await _register_invite_route(c, invite_link, channel_id, "main_invite", audience_user_id=user_id):
+                raise RuntimeError("This Main Channel invite link is already assigned to another owner.")
+            await c.execute("""
+                INSERT INTO gard_main_invites(user_id, channel_id, invite_link, invite_mode)
+                VALUES($1, $2, $3, $4)
+                ON CONFLICT(user_id) DO UPDATE SET
+                    channel_id=EXCLUDED.channel_id,
+                    invite_link=EXCLUDED.invite_link,
+                    invite_mode=EXCLUDED.invite_mode,
+                    created_at=NOW()
+            """, user_id, channel_id, invite_link, mode)
+            if old_link and old_link != invite_link:
+                await _unregister_invite_route(c, old_link)
 
 
 async def delete_user_main_invite(user_id):
     async with acquire() as c:
-        await c.execute("DELETE FROM gard_main_invites WHERE user_id=$1", user_id)
+        async with c.transaction():
+            old_link = await c.fetchval("SELECT invite_link FROM gard_main_invites WHERE user_id=$1", user_id)
+            await c.execute("DELETE FROM gard_main_invites WHERE user_id=$1", user_id)
+            if old_link:
+                await _unregister_invite_route(c, old_link)
 
 
 async def save_instructions(value):
@@ -673,14 +731,20 @@ async def get_broadcast_history_item(broadcast_id):
 # Isolated storage for the Request Approval feature.
 async def add_request_approval_channel(channel_id, channel_name, invite_link):
     async with acquire() as c:
-        exists = await c.fetchval("SELECT 1 FROM gard_request_approval_channels WHERE channel_id=$1", channel_id)
-        if exists:
-            return False
-        await c.execute("""
-            INSERT INTO gard_request_approval_channels(channel_id, channel_name, invite_link)
-            VALUES($1, $2, $3)
-        """, channel_id, channel_name, invite_link)
-        return True
+        async with c.transaction():
+            exists = await c.fetchval("SELECT 1 FROM gard_request_approval_channels WHERE channel_id=$1", channel_id)
+            if exists:
+                return False
+            if not await _register_channel_route(c, channel_id, "request_approval"):
+                return False
+            if not await _register_invite_route(c, invite_link, channel_id, "request_approval"):
+                await _refresh_channel_route(c, channel_id)
+                return False
+            await c.execute("""
+                INSERT INTO gard_request_approval_channels(channel_id, channel_name, invite_link)
+                VALUES($1, $2, $3)
+            """, channel_id, channel_name, invite_link)
+            return True
 
 
 async def get_request_approval_channels():
@@ -703,6 +767,8 @@ async def remove_request_approval_channel(channel_id):
                 return None
             await c.execute("DELETE FROM gard_request_approval_joins WHERE channel_id=$1", channel_id)
             await c.execute("DELETE FROM gard_request_approval_channels WHERE channel_id=$1", channel_id)
+            await _unregister_invite_route(c, row["invite_link"])
+            await _refresh_channel_route(c, channel_id)
             return dict(row)
 
 
@@ -1078,3 +1144,317 @@ async def set_hourly_post_status(post_id, status):
             RETURNING post_id
         """, post_id, status)
         return bool(row)
+
+
+# OWNER ACCESS, AUDIENCE ROUTING, AND CROSS-TENANT ISOLATION
+async def init_access_tables():
+    async with tenant_context(None, None):
+        async with acquire() as c:
+            await c.execute("""
+                CREATE TABLE IF NOT EXISTS public.gard_admin_access (
+                    user_id BIGINT PRIMARY KEY,
+                    username TEXT,
+                    first_name TEXT,
+                    active BOOLEAN NOT NULL DEFAULT TRUE,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                )
+            """)
+            await c.execute("""
+                CREATE TABLE IF NOT EXISTS public.gard_owner_share_tokens (
+                    owner_id BIGINT PRIMARY KEY,
+                    token TEXT NOT NULL UNIQUE,
+                    active BOOLEAN NOT NULL DEFAULT TRUE,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                )
+            """)
+            await c.execute("""
+                CREATE TABLE IF NOT EXISTS public.gard_audience_routes (
+                    user_id BIGINT PRIMARY KEY,
+                    owner_id BIGINT NOT NULL,
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                )
+            """)
+            await c.execute("""
+                CREATE TABLE IF NOT EXISTS public.gard_audience_owners (
+                    user_id BIGINT NOT NULL,
+                    owner_id BIGINT NOT NULL,
+                    first_seen TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    last_seen TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    PRIMARY KEY(user_id, owner_id)
+                )
+            """)
+            await c.execute("""
+                CREATE TABLE IF NOT EXISTS public.gard_channel_routes (
+                    channel_id BIGINT PRIMARY KEY,
+                    owner_id BIGINT NOT NULL,
+                    route_kind TEXT NOT NULL,
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                )
+            """)
+            await c.execute("""
+                CREATE TABLE IF NOT EXISTS public.gard_invite_routes (
+                    invite_link TEXT PRIMARY KEY,
+                    owner_id BIGINT NOT NULL,
+                    channel_id BIGINT NOT NULL,
+                    route_kind TEXT NOT NULL,
+                    audience_user_id BIGINT,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                )
+            """)
+            await c.execute("CREATE INDEX IF NOT EXISTS gard_audience_routes_owner_idx ON public.gard_audience_routes(owner_id)")
+            await c.execute("CREATE INDEX IF NOT EXISTS gard_audience_owners_owner_idx ON public.gard_audience_owners(owner_id)")
+            await c.execute("CREATE INDEX IF NOT EXISTS gard_invite_routes_owner_idx ON public.gard_invite_routes(owner_id, channel_id)")
+
+
+async def ensure_owner_share_token(owner_id, token):
+    async with tenant_context(None, None):
+        async with acquire() as c:
+            await c.execute("""
+                INSERT INTO public.gard_owner_share_tokens(owner_id, token, active)
+                VALUES($1, $2, TRUE)
+                ON CONFLICT(owner_id) DO NOTHING
+            """, int(owner_id), token)
+            return await c.fetchval(
+                "SELECT token FROM public.gard_owner_share_tokens WHERE owner_id=$1 AND active=TRUE",
+                int(owner_id)
+            )
+
+
+async def add_admin_access(user_id, username, first_name, token):
+    async with tenant_context(None, None):
+        async with acquire() as c:
+            async with c.transaction():
+                await c.execute("""
+                    INSERT INTO public.gard_admin_access(user_id, username, first_name, active)
+                    VALUES($1, $2, $3, TRUE)
+                    ON CONFLICT(user_id) DO UPDATE SET
+                        username=EXCLUDED.username, first_name=EXCLUDED.first_name,
+                        active=TRUE, updated_at=NOW()
+                """, int(user_id), username, first_name)
+                await c.execute("""
+                    INSERT INTO public.gard_owner_share_tokens(owner_id, token, active)
+                    VALUES($1, $2, TRUE)
+                    ON CONFLICT(owner_id) DO UPDATE SET active=TRUE
+                """, int(user_id), token)
+                return True
+
+
+async def deactivate_admin_access(user_id):
+    async with tenant_context(None, None):
+        async with acquire() as c:
+            async with c.transaction():
+                result = await c.execute(
+                    "UPDATE public.gard_admin_access SET active=FALSE, updated_at=NOW() WHERE user_id=$1",
+                    int(user_id)
+                )
+                await c.execute(
+                    "UPDATE public.gard_owner_share_tokens SET active=FALSE WHERE owner_id=$1",
+                    int(user_id)
+                )
+                await c.execute("DELETE FROM public.gard_channel_routes WHERE owner_id=$1", int(user_id))
+                await c.execute("DELETE FROM public.gard_invite_routes WHERE owner_id=$1", int(user_id))
+                await c.execute("DELETE FROM public.gard_audience_routes WHERE owner_id=$1", int(user_id))
+                return result.endswith("1")
+
+
+async def is_admin_access(user_id):
+    async with tenant_context(None, None):
+        async with acquire() as c:
+            return bool(await c.fetchval(
+                "SELECT 1 FROM public.gard_admin_access WHERE user_id=$1 AND active=TRUE",
+                int(user_id)
+            ))
+
+
+async def get_admin_access_users():
+    async with tenant_context(None, None):
+        async with acquire() as c:
+            rows = await c.fetch("""
+                SELECT a.user_id, a.username, a.first_name, a.active,
+                       t.token, t.active AS link_active
+                FROM public.gard_admin_access a
+                LEFT JOIN public.gard_owner_share_tokens t ON t.owner_id=a.user_id
+                ORDER BY a.created_at, a.user_id
+            """)
+            return [dict(row) for row in rows]
+
+
+async def get_active_admin_ids():
+    async with tenant_context(None, None):
+        async with acquire() as c:
+            rows = await c.fetch("SELECT user_id FROM public.gard_admin_access WHERE active=TRUE ORDER BY user_id")
+            return [int(row["user_id"]) for row in rows]
+
+
+async def get_all_admin_ids():
+    async with tenant_context(None, None):
+        async with acquire() as c:
+            rows = await c.fetch("SELECT user_id FROM public.gard_admin_access ORDER BY user_id")
+            return [int(row["user_id"]) for row in rows]
+
+
+async def get_owner_for_share_token(token):
+    if not token:
+        return None
+    async with tenant_context(None, None):
+        async with acquire() as c:
+            value = await c.fetchval(
+                "SELECT owner_id FROM public.gard_owner_share_tokens WHERE token=$1 AND active=TRUE",
+                str(token)
+            )
+            return int(value) if value is not None else None
+
+
+async def get_owner_share_token(owner_id):
+    async with tenant_context(None, None):
+        async with acquire() as c:
+            return await c.fetchval(
+                "SELECT token FROM public.gard_owner_share_tokens WHERE owner_id=$1 AND active=TRUE",
+                int(owner_id)
+            )
+
+
+async def set_audience_route(user_id, owner_id):
+    async with tenant_context(None, None):
+        async with acquire() as c:
+            async with c.transaction():
+                await c.execute("""
+                    INSERT INTO public.gard_audience_routes(user_id, owner_id)
+                    VALUES($1, $2)
+                    ON CONFLICT(user_id) DO UPDATE SET owner_id=EXCLUDED.owner_id, updated_at=NOW()
+                """, int(user_id), int(owner_id))
+                await c.execute("""
+                    INSERT INTO public.gard_audience_owners(user_id, owner_id)
+                    VALUES($1, $2)
+                    ON CONFLICT(user_id, owner_id) DO UPDATE SET last_seen=NOW()
+                """, int(user_id), int(owner_id))
+
+
+async def get_audience_route(user_id):
+    async with tenant_context(None, None):
+        async with acquire() as c:
+            value = await c.fetchval("""
+                SELECT r.owner_id
+                FROM public.gard_audience_routes r
+                JOIN public.gard_owner_share_tokens t ON t.owner_id=r.owner_id AND t.active=TRUE
+                WHERE r.user_id=$1
+            """, int(user_id))
+            return int(value) if value is not None else None
+
+
+async def _register_channel_route(conn, channel_id, route_kind):
+    owner_id = current_data_owner_id()
+    if owner_id is None:
+        raise RuntimeError("Owner context is required to register a channel.")
+    await conn.execute("""
+        INSERT INTO public.gard_channel_routes(channel_id, owner_id, route_kind)
+        VALUES($1, $2, $3) ON CONFLICT(channel_id) DO NOTHING
+    """, int(channel_id), int(owner_id), str(route_kind))
+    saved_owner = await conn.fetchval(
+        "SELECT owner_id FROM public.gard_channel_routes WHERE channel_id=$1",
+        int(channel_id)
+    )
+    return saved_owner is not None and int(saved_owner) == int(owner_id)
+
+
+async def _register_invite_route(conn, invite_link, channel_id, route_kind, audience_user_id=None):
+    owner_id = current_data_owner_id()
+    if owner_id is None:
+        raise RuntimeError("Owner context is required to register an invite link.")
+    await conn.execute("""
+        INSERT INTO public.gard_invite_routes(invite_link, owner_id, channel_id, route_kind, audience_user_id)
+        VALUES($1, $2, $3, $4, $5) ON CONFLICT(invite_link) DO NOTHING
+    """, str(invite_link), int(owner_id), int(channel_id), str(route_kind),
+         int(audience_user_id) if audience_user_id is not None else None)
+    saved_owner = await conn.fetchval(
+        "SELECT owner_id FROM public.gard_invite_routes WHERE invite_link=$1",
+        str(invite_link)
+    )
+    return saved_owner is not None and int(saved_owner) == int(owner_id)
+
+
+async def _unregister_invite_route(conn, invite_link):
+    owner_id = current_data_owner_id()
+    if owner_id is not None:
+        await conn.execute(
+            "DELETE FROM public.gard_invite_routes WHERE invite_link=$1 AND owner_id=$2",
+            str(invite_link), int(owner_id)
+        )
+
+
+async def _refresh_channel_route(conn, channel_id):
+    owner_id = current_data_owner_id()
+    if owner_id is None:
+        return
+    exists = await conn.fetchval("""
+        SELECT EXISTS (
+            SELECT 1 FROM gard_channels WHERE channel_id=$1
+            UNION ALL
+            SELECT 1 FROM gard_request_approval_channels WHERE channel_id=$1
+            UNION ALL
+            SELECT 1 FROM gard_settings WHERE key='main_channel_id' AND value=$1::text
+        )
+    """, int(channel_id))
+    if not exists:
+        await conn.execute(
+            "DELETE FROM public.gard_channel_routes WHERE channel_id=$1 AND owner_id=$2",
+            int(channel_id), int(owner_id)
+        )
+
+
+async def get_owner_for_channel(channel_id):
+    async with tenant_context(None, None):
+        async with acquire() as c:
+            value = await c.fetchval("""
+                SELECT r.owner_id
+                FROM public.gard_channel_routes r
+                JOIN public.gard_owner_share_tokens t ON t.owner_id=r.owner_id AND t.active=TRUE
+                WHERE r.channel_id=$1
+            """, int(channel_id))
+            return int(value) if value is not None else None
+
+
+async def get_owner_for_invite(invite_link):
+    if not invite_link:
+        return None
+    async with tenant_context(None, None):
+        async with acquire() as c:
+            value = await c.fetchval("""
+                SELECT r.owner_id
+                FROM public.gard_invite_routes r
+                JOIN public.gard_owner_share_tokens t ON t.owner_id=r.owner_id AND t.active=TRUE
+                WHERE r.invite_link=$1
+            """, str(invite_link))
+            return int(value) if value is not None else None
+
+
+async def get_all_audience_users():
+    main_owner_id = current_data_owner_id()
+    if main_owner_id is None or current_tenant_id() is not None or current_owner_id() != main_owner_id:
+        raise PermissionError("Only the Main Owner can inspect all audience data.")
+    owners = [(None, main_owner_id)]
+    owners.extend((user_id, user_id) for user_id in await get_all_admin_ids())
+    result = []
+    for tenant_id, owner_id in owners:
+        async with tenant_context(tenant_id, owner_id):
+            async with acquire() as c:
+                rows = await c.fetch("""
+                    SELECT user_id, username, first_name, joined_at, last_seen, is_blocked
+                    FROM gard_users WHERE started_bot=TRUE
+                """)
+                for row in rows:
+                    item = dict(row)
+                    item["owner_id"] = owner_id
+                    result.append(item)
+    result.sort(key=lambda item: (item["joined_at"], item["user_id"]), reverse=True)
+    return result
+
+
+async def get_audience_user_for_owner(owner_id, user_id):
+    main_owner_id = current_data_owner_id()
+    if main_owner_id is None or current_tenant_id() is not None or current_owner_id() != main_owner_id:
+        raise PermissionError("Only the Main Owner can inspect another owner's audience.")
+    tenant_id = None if int(owner_id) == main_owner_id else int(owner_id)
+    async with tenant_context(tenant_id, int(owner_id)):
+        return await get_user(int(user_id))
