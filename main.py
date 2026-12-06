@@ -309,8 +309,6 @@ async def start_handler(message: Message, state: FSMContext):
         )
         return
 
-    await db.save_user(user.id, user.username, user.first_name, started=True)
-
     if is_owner(user.id):
         if db.current_tenant_id() is not None:
             markup = new_user_main_keyboard()
@@ -337,6 +335,8 @@ async def start_handler(message: Message, state: FSMContext):
                 disable_web_page_preview=True
             )
         return
+
+    await db.save_user(user.id, user.username, user.first_name, started=True)
 
     if db.current_owner_id() is None:
         await message.answer(
