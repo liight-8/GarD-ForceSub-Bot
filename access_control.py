@@ -197,9 +197,10 @@ def access_router(bot: Bot, main_owner_id: int) -> Router:
         await message.edit_text(text, reply_markup=_keyboard(rows))
 
     @router.callback_query(F.data == "newuser:home")
-    async def new_user_home(call: CallbackQuery):
+    async def new_user_home(call: CallbackQuery, state: FSMContext):
         if not await _is_main_owner(call.from_user.id):
             return await call.answer("Access denied.", show_alert=True)
+        await state.clear()
         await _show_home(call.message)
         await call.answer()
 
