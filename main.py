@@ -20,7 +20,7 @@ from aiogram.exceptions import TelegramForbiddenError, TelegramBadRequest
 
 import database as db
 from access_control import (
-    TenantMiddleware, TenantKeyBuilder, access_router
+    TenantMiddleware, TenantMemoryStorage, access_router
 )
 
 from management_features import feature_router
@@ -73,7 +73,7 @@ logging.basicConfig(
 log = logging.getLogger("gard")
 
 bot = Bot(BOT_TOKEN)
-dp = Dispatcher(storage=MemoryStorage(key_builder=TenantKeyBuilder()))
+dp = Dispatcher(storage=TenantMemoryStorage())
 dp.update.outer_middleware(TenantMiddleware(OWNER_ID, bot))
 
 # Prevent overlapping decline operations. One request is processed at a time.
@@ -326,15 +326,16 @@ async def start_handler(message: Message, state: FSMContext):
             await db.save_user_message(user.id, post.chat.id, post.message_id)
 
         # A New User receives their own audience link whenever they open /start.
-        if db.current_tenant_id() is not None:
-            token = await db.get_owner_share_token(db.current_owner_id())
-            me = await bot.get_me()
-            if token:
-                await message.answer(
-                    f"Your personal audience link:\nhttps://t.me/{me.username}?start={token}\n\n"
-                    "Share this link with your audience. Their data will be stored only in your workspace.",
-                    disable_web_page_preview=True
-                )
+        share_owner_id = db.current_owner_id()
+        token = await db.get_owner_share_token(share_owner_id)
+        me = await bot.get_me()
+        if token:
+            label = "Your personal audience link" if db.current_tenant_id() is not None else "Main Owner audience link"
+            await message.answer(
+                f"{label}:\nhttps://t.me/{me.username}?start={token}\n\n"
+                "Share this link with your audience. Their data will be stored only in your workspace.",
+                disable_web_page_preview=True
+            )
         return
 
     if db.current_owner_id() is None:
@@ -1000,6 +1001,11 @@ async def main_link(message: Message, state: FSMContext):
         return await message.answer("Bot must be an administrator in the Main Channel.")
     if member.status == "administrator" and not member.can_invite_users:
         return await message.answer("Bot needs Invite Users permission in the Main Channel.")
+
+    if not await db.is_channel_route_available(channel_id):
+        return await message.answer(
+            "This channel is already assigned to another GarD owner. Each owner must use a separate channel."
+        )
 
     try:
         await revoke_saved_main_invites(strict=True)
