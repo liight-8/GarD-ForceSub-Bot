@@ -102,7 +102,7 @@ def is_owner(user_id, feature="strict_entry"):
         return False
     if db.current_tenant_id() is None:
         return True
-    if feature == "master_only":
+    if feature == "main_owner_only":
         return False
     return feature is None or db.is_feature_published(feature)
 
@@ -409,7 +409,7 @@ async def owner_menu(callback: CallbackQuery, state: FSMContext):
         "owner_link_rotate": "link_rotate",
         "owner_join_request": "request_approval",
         "owner_stats": "statistics",
-        "owner_broadcast": "master_only",
+        "owner_broadcast": "main_owner_only",
     }
     if not is_owner(callback.from_user.id, feature_map.get(key, "strict_entry")):
         await callback.answer("Access denied.", show_alert=True)
@@ -1232,7 +1232,7 @@ async def instructions_view(callback: CallbackQuery):
 
 @dp.callback_query(F.data == "broadcast_start")
 async def broadcast_start(callback: CallbackQuery, state: FSMContext):
-    if not is_owner(callback.from_user.id, "master_only"):
+    if not is_owner(callback.from_user.id, "main_owner_only"):
         return await callback.answer("Access denied", show_alert=True)
     await state.clear()
     await state.set_state(Flow.broadcast_content)
@@ -1248,7 +1248,7 @@ async def broadcast_start(callback: CallbackQuery, state: FSMContext):
 
 @dp.message(Flow.broadcast_content)
 async def broadcast_content_receive(message: Message, state: FSMContext):
-    if not is_owner(message.from_user.id, "master_only"):
+    if not is_owner(message.from_user.id, "main_owner_only"):
         return
     if message.content_type not in ("text", "photo", "video", "document", "audio"):
         return await message.answer("Send text, photo, video, document or audio.")
@@ -1265,7 +1265,7 @@ async def broadcast_content_receive(message: Message, state: FSMContext):
 
 @dp.message(Flow.broadcast_links)
 async def broadcast_links_receive(message: Message, state: FSMContext):
-    if not is_owner(message.from_user.id, "master_only"):
+    if not is_owner(message.from_user.id, "main_owner_only"):
         return
     raw = (message.text or "").strip()
     links = []
@@ -1310,7 +1310,7 @@ async def broadcast_links_receive(message: Message, state: FSMContext):
 
 @dp.callback_query(F.data == "broadcast_cancel")
 async def broadcast_cancel(callback: CallbackQuery, state: FSMContext):
-    if not is_owner(callback.from_user.id, "master_only"):
+    if not is_owner(callback.from_user.id, "main_owner_only"):
         return await callback.answer("Access denied", show_alert=True)
     await state.clear()
     await callback.message.edit_text("Broadcast cancelled.", reply_markup=owner_main_keyboard())
@@ -1319,7 +1319,7 @@ async def broadcast_cancel(callback: CallbackQuery, state: FSMContext):
 
 @dp.callback_query(F.data == "broadcast_confirm")
 async def broadcast_confirm(callback: CallbackQuery, state: FSMContext):
-    if not is_owner(callback.from_user.id, "master_only"):
+    if not is_owner(callback.from_user.id, "main_owner_only"):
         return await callback.answer("Access denied", show_alert=True)
     data = await state.get_data()
     if await state.get_state() != Flow.broadcast_confirm.state:
