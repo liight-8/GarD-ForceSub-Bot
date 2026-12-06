@@ -241,7 +241,12 @@ async def get_all_user_ids():
 
 async def get_started_user_ids():
     async with acquire() as c:
-        rows = await c.fetch("SELECT user_id FROM gard_users WHERE started_bot=TRUE AND is_blocked=FALSE ORDER BY joined_at,user_id")
+        rows = await c.fetch("""
+            SELECT user_id FROM gard_users
+            WHERE started_bot=TRUE AND is_blocked=FALSE
+              AND ($1::bigint IS NULL OR user_id <> $1)
+            ORDER BY joined_at,user_id
+        """, current_owner_id())
         return [r["user_id"] for r in rows]
 
 
@@ -556,15 +561,18 @@ async def get_user_page(page=1, page_size=10):
     page_size = max(1, min(20, int(page_size)))
     offset = (page - 1) * page_size
     async with acquire() as c:
-        where = " WHERE started_bot=TRUE" if current_tenant_id() is not None else ""
-        total = await c.fetchval("SELECT COUNT(*) FROM gard_users" + where)
+        owner_id = current_owner_id()
+        where = " WHERE user_id <> $3" if owner_id is not None else ""
+        if current_tenant_id() is not None:
+            where += (" AND" if where else " WHERE") + " started_bot=TRUE"
+        total = await c.fetchval("SELECT COUNT(*) FROM gard_users" + where, owner_id)
         rows = await c.fetch("""
             SELECT user_id, username, first_name, joined_at, last_seen, is_blocked
             FROM gard_users
         """ + where + """
             ORDER BY joined_at DESC, user_id DESC
             LIMIT $1 OFFSET $2
-        """, page_size, offset)
+        """, page_size, offset, owner_id)
         return {"total": total, "page": page, "page_size": page_size,
                 "pages": max(1, (total + page_size - 1) // page_size),
                 "users": [dict(r) for r in rows]}
@@ -590,15 +598,17 @@ async def get_growth_stats(period="day", limit=14):
                    COUNT(g.user_id)::int AS new_users,
                    (SELECT COUNT(*)::int FROM gard_users u
              WHERE u.joined_at < buckets.bucket + $2::interval
+               AND u.user_id <> $5
                AND ($4::boolean=FALSE OR u.started_bot=TRUE)) AS total_users
             FROM buckets
             LEFT JOIN gard_users g
               ON g.joined_at >= buckets.bucket
              AND g.joined_at < buckets.bucket + $2::interval
+             AND g.user_id <> $5
              AND ($4::boolean=FALSE OR g.started_bot=TRUE)
             GROUP BY buckets.bucket
             ORDER BY buckets.bucket
-        """, "day" if period == "day" else ("week" if period == "week" else "month"), step, limit, current_tenant_id() is not None)
+        """, "day" if period == "day" else ("week" if period == "week" else "month"), step, limit, current_tenant_id() is not None, current_owner_id())
         return [{"label": r["bucket"].strftime("%d %b"), "new": r["new_users"], "total": r["total_users"]} for r in rows]
 
 
@@ -612,8 +622,9 @@ async def get_user_overview():
                    COUNT(*) FILTER (WHERE joined_at >= (date_trunc('week', NOW() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata'))::int AS week,
                    COUNT(*) FILTER (WHERE joined_at >= (date_trunc('month', NOW() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata'))::int AS month
             FROM gard_users
-            WHERE ($1::boolean=FALSE OR started_bot=TRUE)
-        """, current_tenant_id() is not None)
+            WHERE user_id <> $2
+              AND ($1::boolean=FALSE OR started_bot=TRUE)
+        """, current_tenant_id() is not None, current_owner_id())
         return dict(row)
 
 
@@ -1475,8 +1486,8 @@ async def get_all_audience_users():
             async with acquire() as c:
                 rows = await c.fetch("""
                     SELECT user_id, username, first_name, joined_at, last_seen, is_blocked
-                    FROM gard_users WHERE started_bot=TRUE
-                """)
+                    FROM gard_users WHERE started_bot=TRUE AND user_id <> $1
+                """, int(owner_id))
                 for row in rows:
                     item = dict(row)
                     item["owner_id"] = owner_id
