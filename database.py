@@ -1250,7 +1250,7 @@ async def ensure_owner_share_token(owner_id, token):
             await c.execute("""
                 INSERT INTO public.gard_owner_share_tokens(owner_id, token, active)
                 VALUES($1, $2, TRUE)
-                ON CONFLICT(owner_id) DO NOTHING
+                ON CONFLICT(owner_id) DO UPDATE SET active=TRUE
             """, int(owner_id), token)
             return await c.fetchval(
                 "SELECT token FROM public.gard_owner_share_tokens WHERE owner_id=$1 AND active=TRUE",
