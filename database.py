@@ -471,11 +471,19 @@ async def get_user_requests(user_id):
 
 
 async def save_user_message(user_id, chat_id, message_id):
+    owner_id = current_data_owner_id()
     async with acquire() as c:
         await c.execute("""
             INSERT INTO gard_user_posts(user_id, chat_id, message_id) VALUES($1, $2, $3)
             ON CONFLICT(user_id) DO UPDATE SET chat_id=EXCLUDED.chat_id, message_id=EXCLUDED.message_id
         """, user_id, chat_id, message_id)
+        if owner_id is not None:
+            await c.execute("""
+                INSERT INTO public.gard_message_routes(chat_id, message_id, user_id, owner_id)
+                VALUES($1, $2, $3, $4)
+                ON CONFLICT(chat_id, message_id) DO UPDATE SET
+                    user_id=EXCLUDED.user_id, owner_id=EXCLUDED.owner_id
+            """, int(chat_id), int(message_id), int(user_id), int(owner_id))
 
 
 async def get_user_message(user_id):
@@ -1203,6 +1211,16 @@ async def init_access_tables():
                 )
             """)
             await c.execute("""
+                CREATE TABLE IF NOT EXISTS public.gard_message_routes (
+                    chat_id BIGINT NOT NULL,
+                    message_id BIGINT NOT NULL,
+                    user_id BIGINT NOT NULL,
+                    owner_id BIGINT NOT NULL,
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    PRIMARY KEY(chat_id, message_id)
+                )
+            """)
+            await c.execute("""
                 CREATE TABLE IF NOT EXISTS public.gard_channel_routes (
                     channel_id BIGINT PRIMARY KEY,
                     owner_id BIGINT NOT NULL,
@@ -1272,6 +1290,7 @@ async def deactivate_admin_access(user_id):
                 )
                 await c.execute("DELETE FROM public.gard_channel_routes WHERE owner_id=$1", int(user_id))
                 await c.execute("DELETE FROM public.gard_invite_routes WHERE owner_id=$1", int(user_id))
+                await c.execute("DELETE FROM public.gard_message_routes WHERE owner_id=$1", int(user_id))
                 await c.execute("DELETE FROM public.gard_audience_routes WHERE owner_id=$1", int(user_id))
                 return result.endswith("1")
 
@@ -1457,6 +1476,18 @@ async def get_owner_for_channel(channel_id):
                 JOIN public.gard_owner_share_tokens t ON t.owner_id=r.owner_id AND t.active=TRUE
                 WHERE r.channel_id=$1
             """, int(channel_id))
+            return int(value) if value is not None else None
+
+
+async def get_owner_for_message(chat_id, message_id, user_id):
+    async with tenant_context(None, None):
+        async with acquire() as c:
+            value = await c.fetchval("""
+                SELECT r.owner_id
+                FROM public.gard_message_routes r
+                JOIN public.gard_owner_share_tokens t ON t.owner_id=r.owner_id AND t.active=TRUE
+                WHERE r.chat_id=$1 AND r.message_id=$2 AND r.user_id=$3
+            """, int(chat_id), int(message_id), int(user_id))
             return int(value) if value is not None else None
 
 
