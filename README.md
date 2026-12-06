@@ -6,7 +6,7 @@ GarD is a single Telegram bot built with Python, aiogram 3 and PostgreSQL.
 
 - Main Owner control panel
 - Four owner workspaces features: Strict Entry, Link Rotate, Hourly Post and Request Approval
-- Main Owner-only Broadcast and Statistics
+- Main Owner-only Broadcast to all active workspace audiences and Statistics
 - Main Owner can add or revoke New User access using Telegram User IDs
 - Each New User receives a unique audience deep link
 - Separate PostgreSQL schema for Main Owner and every authorized New User
