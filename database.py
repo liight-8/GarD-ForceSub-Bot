@@ -229,7 +229,8 @@ async def get_user_stats():
                    COUNT(*) FILTER (WHERE is_blocked=TRUE) AS blocked,
                    COUNT(*) FILTER (WHERE joined_at >= NOW()-INTERVAL '24 hours') AS new_24h
             FROM gard_users
-        """)
+            WHERE ($1::bigint IS NULL OR user_id <> $1)
+        """, current_owner_id())
         return dict(r)
 
 
@@ -1600,14 +1601,14 @@ async def get_all_audience_users():
     if main_owner_id is None or current_tenant_id() is not None or current_owner_id() != main_owner_id:
         raise PermissionError("Only the Main Owner can inspect all audience data.")
     owners = [(None, main_owner_id)]
-    owners.extend((user_id, user_id) for user_id in await get_all_admin_ids())
+    owners.extend((user_id, user_id) for user_id in await get_active_admin_ids())
     result = []
     for tenant_id, owner_id in owners:
         async with tenant_context(tenant_id, owner_id):
             async with acquire() as c:
                 rows = await c.fetch("""
                     SELECT user_id, username, first_name, joined_at, last_seen, is_blocked
-                    FROM gard_users WHERE started_bot=TRUE AND user_id <> $1
+                    FROM gard_users WHERE user_id <> $1
                 """, int(owner_id))
                 for row in rows:
                     item = dict(row)
