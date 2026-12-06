@@ -1289,9 +1289,9 @@ async def deactivate_admin_access(user_id):
                     "UPDATE public.gard_owner_share_tokens SET active=FALSE WHERE owner_id=$1",
                     int(user_id)
                 )
-                await c.execute("DELETE FROM public.gard_channel_routes WHERE owner_id=$1", int(user_id))
-                await c.execute("DELETE FROM public.gard_invite_routes WHERE owner_id=$1", int(user_id))
-                await c.execute("DELETE FROM public.gard_audience_routes WHERE owner_id=$1", int(user_id))
+                # Keep old route ownership reserved. Inactive share tokens make
+                # these routes unusable, and retaining them prevents another
+                # workspace from inheriting a still-live Telegram invite link.
                 return result.endswith("1")
 
 
