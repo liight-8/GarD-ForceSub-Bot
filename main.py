@@ -16,7 +16,7 @@ from aiogram.types import (
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.storage.memory import MemoryStorage
-from aiogram.exceptions import TelegramForbiddenError, TelegramBadRequest
+from aiogram.exceptions import TelegramForbiddenError, TelegramBadRequest, TelegramRetryAfter
 
 import database as db
 from access_control import (
@@ -1234,9 +1234,9 @@ async def broadcast_start(callback: CallbackQuery, state: FSMContext):
     await state.set_state(Flow.broadcast_content)
     await callback.message.edit_text(
         "NEW BROADCAST\n\n"
-        "Send the message you want to deliver to your Main Owner audience.\n\n"
+        "Send the message you want to deliver to all active workspaces' audiences.\n\n"
         "Supported: text, photo, video, document or audio.\n"
-        "New Users' audiences will never receive this broadcast.",
+        "This includes the Main Owner and active New Users. Their data remains isolated.",
         reply_markup=back_keyboard("owner_broadcast")
     )
     await callback.answer()
@@ -1299,7 +1299,7 @@ async def broadcast_links_receive(message: Message, state: FSMContext):
     await state.set_state(Flow.broadcast_confirm)
     await message.answer(
         "BROADCAST PREVIEW\n\n"
-        "Confirm to send this message to Main Owner audience members only.",
+        "Confirm to send this message once to each audience member across all active workspaces.",
         reply_markup=broadcast_confirm_keyboard()
     )
 
@@ -1320,7 +1320,7 @@ async def broadcast_confirm(callback: CallbackQuery, state: FSMContext):
     data = await state.get_data()
     if await state.get_state() != Flow.broadcast_confirm.state:
         return await callback.answer("Broadcast preview expired. Start again.", show_alert=True)
-    user_ids = await db.get_started_user_ids()
+    user_ids = await db.get_all_started_user_ids()
     success = 0
     failed = 0
     links = data.get("broadcast_links") or []
@@ -1335,26 +1335,39 @@ async def broadcast_confirm(callback: CallbackQuery, state: FSMContext):
         markup = InlineKeyboardMarkup(inline_keyboard=rows)
     await callback.answer("Broadcast started.")
     for user_id in user_ids:
-        try:
-            await bot.copy_message(
-                user_id,
-                data["broadcast_source_chat"],
-                data["broadcast_source_message"],
-                reply_markup=markup
-            )
-            success += 1
-        except TelegramForbiddenError:
-            failed += 1
-            await db.mark_user_blocked(user_id)
-        except Exception:
-            failed += 1
-            log.exception("Main Owner broadcast failed for user %s", user_id)
+        attempts = 0
+        while True:
+            try:
+                await bot.copy_message(
+                    user_id,
+                    data["broadcast_source_chat"],
+                    data["broadcast_source_message"],
+                    reply_markup=markup
+                )
+                success += 1
+                break
+            except TelegramRetryAfter as exc:
+                attempts += 1
+                if attempts > 5:
+                    failed += 1
+                    log.error("Broadcast retry limit reached for user %s", user_id)
+                    break
+                await asyncio.sleep(float(exc.retry_after) + 1)
+            except TelegramForbiddenError:
+                failed += 1
+                await db.mark_user_blocked_for_all(user_id)
+                break
+            except Exception:
+                failed += 1
+                log.exception("Global Main Owner broadcast failed for user %s", user_id)
+                break
         await asyncio.sleep(0.05)
     await db.record_broadcast(len(user_ids), success, failed)
     await state.clear()
     await callback.message.edit_text(
         "BROADCAST COMPLETED\n\n"
-        f"Audience: {len(user_ids)}\nDelivered: {success}\nFailed: {failed}",
+        "Scope: Main Owner + all active New Users\n"
+        f"Unique audience members: {len(user_ids)}\nDelivered: {success}\nFailed: {failed}",
         reply_markup=owner_main_keyboard()
     )
 
