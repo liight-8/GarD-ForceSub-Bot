@@ -321,9 +321,53 @@ def access_router(bot: Bot, main_owner_id: int) -> Router:
             f"Audience link: {link}\n\n"
             "All settings and audience records are stored in this user's isolated workspace.",
             reply_markup=_keyboard([
+                [_button("View Workspace Data", f"newuser:workspace:{user_id}")],
                 [_button("Back", "newuser:home")]
             ]),
             disable_web_page_preview=True
+        )
+        await call.answer()
+
+    @router.callback_query(F.data.startswith("newuser:workspace:"))
+    async def view_workspace(call: CallbackQuery):
+        if not await _is_main_owner(call.from_user.id):
+            return await call.answer("Access denied.", show_alert=True)
+        try:
+            user_id = int(call.data.rsplit(":", 1)[1])
+        except ValueError:
+            return await call.answer("Invalid user ID.", show_alert=True)
+        snapshot = await db.get_owner_workspace_snapshot(user_id)
+        if not snapshot:
+            return await call.answer("Workspace not found.", show_alert=True)
+
+        def channel_lines(items):
+            if not items:
+                return "None"
+            return "\\n".join(
+                f"• {item.get('channel_name') or 'Channel'} — {item['channel_id']}"
+                for item in items
+            )
+
+        settings_text = snapshot["settings"]
+        instruction = settings_text.get("instructions") or settings_text.get("user_instructions") or "Not set"
+        ending = settings_text.get("ending_text") or "Not set"
+        text = (
+            f"WORKSPACE DATA — USER {user_id}\\n\\n"
+            f"Audience records: {snapshot['audience_count']}\\n"
+            f"Pending/recorded Force Sub requests: {snapshot['request_count']}\\n"
+            f"Hourly posts: {snapshot['hourly_post_count']}\\n"
+            f"Link Rotate posts: {snapshot['link_post_count']}\\n\\n"
+            f"Main Channel ID: {settings_text.get('main_channel_id') or 'Not set'}\\n\\n"
+            f"FORCE SUB CHANNELS\\n{channel_lines(snapshot['force_channels'])}\\n\\n"
+            f"REQUEST APPROVAL CHANNELS\\n{channel_lines(snapshot['request_channels'])}\\n\\n"
+            f"LINK ROTATE CHANNELS\\n{channel_lines(snapshot['link_channels'])}\\n\\n"
+            f"HOURLY POST CHANNELS\\n{channel_lines(snapshot['hourly_channels'])}\\n\\n"
+            f"INSTRUCTIONS\\n{str(instruction)[:700]}\\n\\n"
+            f"ENDING TEXT\\n{str(ending)[:500]}"
+        )
+        await call.message.edit_text(
+            text,
+            reply_markup=_keyboard([[_button("Back to User Profile", f"newuser:view:{user_id}")]])
         )
         await call.answer()
 
