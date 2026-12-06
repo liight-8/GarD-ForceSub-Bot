@@ -1416,6 +1416,17 @@ async def _refresh_channel_route(conn, channel_id):
         )
 
 
+async def is_channel_route_available(channel_id):
+    owner_id = current_data_owner_id()
+    async with tenant_context(None, None):
+        async with acquire() as c:
+            saved_owner = await c.fetchval(
+                "SELECT owner_id FROM public.gard_channel_routes WHERE channel_id=$1",
+                int(channel_id)
+            )
+    return saved_owner is None or (owner_id is not None and int(saved_owner) == int(owner_id))
+
+
 async def claim_channel_route(channel_id, route_kind):
     async with acquire() as c:
         return await _register_channel_route(c, channel_id, route_kind)
