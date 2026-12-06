@@ -38,7 +38,9 @@ def request_approval_router(bot: Bot, owner_id: int) -> Router:
     router = Router(name="gard-request-approval")
 
     def is_owner(user_id):
-        return (user_id == owner_id or user_id == db.current_owner_id()) and (db.current_tenant_id() is None or db.is_feature_published('request_approval'))
+        if db.current_tenant_id() is None:
+            return int(user_id) == int(owner_id)
+        return int(user_id) == int(db.current_owner_id() or -1) and db.is_feature_published('request_approval')
 
     async def show_panel(message):
         await message.edit_text(

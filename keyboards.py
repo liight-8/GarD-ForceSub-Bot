@@ -13,7 +13,16 @@ def owner_main_keyboard():
     return kb([
         [b("Strict Entry", "owner_strict"), b("Link Rotate", "owner_link_rotate")],
         [b("Hourly Post", "hp:home"), b("Request Approval", "owner_join_request")],
+        [b("Broadcast", "owner_broadcast")],
+        [b("New User", "newuser:home")],
         [b("Statistics", "owner_stats")],
+    ])
+
+
+def new_user_main_keyboard():
+    return kb([
+        [b("Strict Entry", "owner_strict"), b("Link Rotate", "owner_link_rotate")],
+        [b("Hourly Post", "hp:home"), b("Request Approval", "owner_join_request")],
     ])
 
 
@@ -58,6 +67,7 @@ def stats_keyboard():
     return kb([
         [b("Overview", "stats_overview"), b("User Details", "stats_users")],
         [b("Growth Stats", "stats_growth"), b("Activity", "stats_activity")],
+        [b("All Users", "stats_all_users")],
         [b("Back", "owner_back")],
     ])
 

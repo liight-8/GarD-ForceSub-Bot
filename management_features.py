@@ -32,7 +32,9 @@ def feature_router(bot: Bot, owner_id: int) -> Router:
     router = Router(name="gard-management")
 
     def owner(user_id):
-        return (user_id == owner_id or user_id == db.current_owner_id()) and (db.current_tenant_id() is None or db.is_feature_published('statistics'))
+        if db.current_tenant_id() is None:
+            return int(user_id) == int(owner_id)
+        return int(user_id) == int(db.current_owner_id() or -1) and db.is_feature_published('statistics')
 
     def button(text, data):
         return InlineKeyboardButton(text=text, callback_data=data)
@@ -84,6 +86,99 @@ def feature_router(bot: Bot, owner_id: int) -> Router:
             f"Account Status: {status}"
         )
         await target.edit_text(text, reply_markup=profile_keyboard())
+
+    async def show_all_users(target, page=1):
+        users = await db.get_all_audience_users()
+        page_size = 10
+        pages = max(1, (len(users) + page_size - 1) // page_size)
+        page = max(1, min(int(page), pages))
+        start = (page - 1) * page_size
+        selected = users[start:start + page_size]
+        text = (
+            "ALL USERS — ALL WORKSPACES\n\n"
+            f"Total audience members: {len(users)}\n"
+            f"Page: {page} / {pages}\n\n"
+        )
+        rows = []
+        for item in selected:
+            owner_label = "Main Owner" if item["owner_id"] == owner_id else f"New User {item['owner_id']}"
+            name = item["first_name"] or "No name"
+            username = f"@{item['username']}" if item["username"] else "No username"
+            status = "Blocked" if item["is_blocked"] else "Active"
+            activity = "Started bot" if item.get("started_bot") else "Join request only"
+            text += (
+                f"{name} | {username}\n"
+                f"User ID: {item['user_id']}\n"
+                f"Workspace: {owner_label}\n"
+                f"Status: {status} · {activity}\n\n"
+            )
+            rows.append([button(f"{item['user_id']} · {owner_label}", f"stats_all_profile:{item['owner_id']}:{item['user_id']}")])
+        if not selected:
+            text += "No audience members have started the bot yet."
+        nav = []
+        if page > 1:
+            nav.append(button("Prev", f"stats_all_page:{page-1}"))
+        if page < pages:
+            nav.append(button("Next", f"stats_all_page:{page+1}"))
+        if nav:
+            rows.append(nav)
+        rows.append([button("Back to Statistics", "owner_stats")])
+        await target.edit_text(text, reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+
+    def is_main_owner(user_id):
+        return (
+            int(user_id) == int(owner_id)
+            and db.current_tenant_id() is None
+            and db.current_owner_id() == int(owner_id)
+        )
+
+    @router.callback_query(F.data == "stats_all_users")
+    async def stats_all_users(call: CallbackQuery):
+        if not is_main_owner(call.from_user.id):
+            return await call.answer("Access denied.", show_alert=True)
+        await show_all_users(call.message, 1)
+        await call.answer()
+
+    @router.callback_query(F.data.startswith("stats_all_page:"))
+    async def stats_all_page(call: CallbackQuery):
+        if not is_main_owner(call.from_user.id):
+            return await call.answer("Access denied.", show_alert=True)
+        try:
+            page = int(call.data.split(":", 1)[1])
+        except ValueError:
+            return await call.answer("Invalid page.", show_alert=True)
+        await show_all_users(call.message, page)
+        await call.answer()
+
+    @router.callback_query(F.data.startswith("stats_all_profile:"))
+    async def stats_all_profile(call: CallbackQuery):
+        if not is_main_owner(call.from_user.id):
+            return await call.answer("Access denied.", show_alert=True)
+        try:
+            _, _, owner_raw, user_raw = call.data.split(":")
+            workspace_owner = int(owner_raw)
+            user_id = int(user_raw)
+        except ValueError:
+            return await call.answer("Invalid user.", show_alert=True)
+        user = await db.get_audience_user_for_owner(workspace_owner, user_id)
+        if not user:
+            return await call.answer("User not found in that workspace.", show_alert=True)
+        username = f"@{user['username']}" if user["username"] else "Not set"
+        workspace = "Main Owner" if workspace_owner == owner_id else f"New User {workspace_owner}"
+        await call.message.edit_text(
+            "AUDIENCE PROFILE\n\n"
+            f"Telegram User ID: {user['user_id']}\n"
+            f"Username: {username}\n"
+            f"First Name: {user['first_name'] or 'Not set'}\n"
+            f"Workspace: {workspace}\n"
+            f"Registration Date: {fmt_date(user['joined_at'])}\n"
+            f"Account Status: {'Blocked' if user['is_blocked'] else 'Active'}\n"
+            f"Bot Status: {'Started' if user.get('started_bot') else 'Join request only'}",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [button("Back to All Users", "stats_all_users")]
+            ])
+        )
+        await call.answer()
 
     @router.callback_query(F.data == "stats_overview")
     async def stats_overview(call: CallbackQuery):
@@ -201,7 +296,7 @@ def feature_router(bot: Bot, owner_id: int) -> Router:
     async def broadcast_scheduled(call: CallbackQuery):
         if db.current_tenant_id() is not None or not owner(call.from_user.id):
             return await call.answer("Access denied", show_alert=True)
-        return await call.answer("Broadcast has moved to /Bot.", show_alert=True)
+        return await call.answer("Use the Main Owner Broadcast panel.", show_alert=True)
         posts = await db.get_scheduled_posts(10)
         if not posts:
             text = "SCHEDULED POSTS\n\nNo pending scheduled posts."
@@ -216,7 +311,7 @@ def feature_router(bot: Bot, owner_id: int) -> Router:
     async def broadcast_schedule_new(call: CallbackQuery, state: FSMContext):
         if db.current_tenant_id() is not None or not owner(call.from_user.id):
             return await call.answer("Access denied", show_alert=True)
-        return await call.answer("Broadcast has moved to /Bot.", show_alert=True)
+        return await call.answer("Use the Main Owner Broadcast panel.", show_alert=True)
         await state.clear()
         await state.set_state(FeatureFlow.schedule_content)
         await call.message.edit_text(
@@ -236,7 +331,7 @@ def feature_router(bot: Bot, owner_id: int) -> Router:
     async def schedule_content(message: Message, state: FSMContext):
         if db.current_tenant_id() is not None or not owner(message.from_user.id):
             return
-        return await message.answer("Broadcast has moved to /Bot.")
+        return await message.answer("Use the Main Owner Broadcast panel.")
         if message.content_type not in ("text", "photo", "video", "document", "audio"):
             return await message.answer("Unsupported content. Send text, photo, video, document or audio. GIF is not supported.")
         await state.update_data(source_chat=message.chat.id, source_message=message.message_id)
@@ -256,7 +351,7 @@ def feature_router(bot: Bot, owner_id: int) -> Router:
     async def schedule_links(message: Message, state: FSMContext):
         if db.current_tenant_id() is not None or not owner(message.from_user.id):
             return
-        return await message.answer("Broadcast has moved to /Bot.")
+        return await message.answer("Use the Main Owner Broadcast panel.")
         raw = (message.text or "").strip()
         links = []
         if raw.upper() != "SKIP":
@@ -285,7 +380,7 @@ def feature_router(bot: Bot, owner_id: int) -> Router:
     async def schedule_time(message: Message, state: FSMContext):
         if db.current_tenant_id() is not None or not owner(message.from_user.id):
             return
-        return await message.answer("Broadcast has moved to /Bot.")
+        return await message.answer("Use the Main Owner Broadcast panel.")
         try:
             local = datetime.strptime((message.text or "").strip(), "%Y-%m-%d %H:%M").replace(tzinfo=IST)
             scheduled_at = local.astimezone(ZoneInfo("UTC"))
@@ -308,7 +403,7 @@ def feature_router(bot: Bot, owner_id: int) -> Router:
     async def broadcast_cancel_scheduled(call: CallbackQuery):
         if db.current_tenant_id() is not None or not owner(call.from_user.id):
             return await call.answer("Access denied", show_alert=True)
-        return await call.answer("Broadcast has moved to /Bot.", show_alert=True)
+        return await call.answer("Use the Main Owner Broadcast panel.", show_alert=True)
         try:
             post_id = int(call.data.split(":", 1)[1])
         except ValueError:
@@ -325,7 +420,7 @@ def feature_router(bot: Bot, owner_id: int) -> Router:
     async def broadcast_history(call: CallbackQuery):
         if db.current_tenant_id() is not None or not owner(call.from_user.id):
             return await call.answer("Access denied", show_alert=True)
-        return await call.answer("Broadcast has moved to /Bot.", show_alert=True)
+        return await call.answer("Use the Main Owner Broadcast panel.", show_alert=True)
         posts = await db.get_broadcast_history(10)
         if not posts:
             return await call.message.edit_text("POST HISTORY\n\nNo broadcasts sent yet.", reply_markup=broadcast_keyboard())
@@ -336,7 +431,7 @@ def feature_router(bot: Bot, owner_id: int) -> Router:
     async def broadcast_history_item(call: CallbackQuery):
         if db.current_tenant_id() is not None or not owner(call.from_user.id):
             return await call.answer("Access denied", show_alert=True)
-        return await call.answer("Broadcast has moved to /Bot.", show_alert=True)
+        return await call.answer("Use the Main Owner Broadcast panel.", show_alert=True)
         try:
             post_id = int(call.data.split(":", 1)[1])
         except ValueError:
@@ -355,7 +450,7 @@ def feature_router(bot: Bot, owner_id: int) -> Router:
     async def broadcast_stats(call: CallbackQuery):
         if db.current_tenant_id() is not None or not owner(call.from_user.id):
             return await call.answer("Access denied", show_alert=True)
-        return await call.answer("Broadcast has moved to /Bot.", show_alert=True)
+        return await call.answer("Use the Main Owner Broadcast panel.", show_alert=True)
         s = await db.get_broadcast_overview()
         await call.message.edit_text(
             "BROADCAST STATS\n\n"
