@@ -4,7 +4,6 @@ on:
   push:
     branches:
       - feature/strict-broadcast-user-analytics
-      - feature/master-bot-platform
       - owner-data-isolation
   pull_request:
     branches:
