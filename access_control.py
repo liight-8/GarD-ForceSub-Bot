@@ -207,6 +207,16 @@ def access_router(bot: Bot, main_owner_id: int) -> Router:
         user_id = int(raw)
         if user_id <= 0 or user_id == int(main_owner_id):
             return await message.answer("That ID cannot be added as a New User.")
+        if await db.is_admin_access(user_id):
+            token = await db.get_owner_share_token(user_id)
+            me = await bot.get_me()
+            link = _share_url(me.username, token) if token else "Unavailable"
+            await state.clear()
+            return await message.answer(
+                f"User {user_id} already has active access.\n\nPersonal audience link:\n{link}",
+                reply_markup=_keyboard([[_button("Back to New Users", "newuser:home")]]),
+                disable_web_page_preview=True
+            )
         try:
             await db.ensure_tenant_schema(user_id, user_id, bot)
             token = secrets.token_urlsafe(12)
