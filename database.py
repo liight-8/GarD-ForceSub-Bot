@@ -1612,7 +1612,7 @@ async def get_all_audience_users():
         async with tenant_context(tenant_id, owner_id):
             async with acquire() as c:
                 rows = await c.fetch("""
-                    SELECT user_id, username, first_name, joined_at, last_seen, is_blocked
+                    SELECT user_id, username, first_name, joined_at, last_seen, is_blocked, started_bot
                     FROM gard_users WHERE user_id <> $1
                 """, int(owner_id))
                 for row in rows:
