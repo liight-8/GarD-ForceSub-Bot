@@ -1601,6 +1601,41 @@ async def rebuild_owner_routes(owner_id, tenant_id=None):
                     """, item["chat_id"], item["message_id"], item["user_id"], owner_id)
 
 
+async def get_all_started_user_ids():
+    """Main Owner-only, deduplicated broadcast audience across active workspaces."""
+    main_owner_id = current_data_owner_id()
+    if main_owner_id is None or current_tenant_id() is not None or current_owner_id() != main_owner_id:
+        raise PermissionError("Only the Main Owner can broadcast across workspaces.")
+    owners = [(None, main_owner_id)]
+    owners.extend((user_id, user_id) for user_id in await get_active_admin_ids())
+    recipients = set()
+    for tenant_id, owner_id in owners:
+        async with tenant_context(tenant_id, owner_id):
+            async with acquire() as c:
+                rows = await c.fetch("""
+                    SELECT user_id FROM gard_users
+                    WHERE started_bot=TRUE AND is_blocked=FALSE AND user_id <> $1
+                """, int(owner_id))
+                recipients.update(int(row["user_id"]) for row in rows)
+    return sorted(recipients)
+
+
+async def mark_user_blocked_for_all(user_id):
+    """Update blocked status in every active workspace that contains this audience member."""
+    main_owner_id = current_data_owner_id()
+    if main_owner_id is None or current_tenant_id() is not None or current_owner_id() != main_owner_id:
+        raise PermissionError("Only the Main Owner can update global audience status.")
+    owners = [(None, main_owner_id)]
+    owners.extend((owner_id, owner_id) for owner_id in await get_active_admin_ids())
+    for tenant_id, owner_id in owners:
+        async with tenant_context(tenant_id, owner_id):
+            async with acquire() as c:
+                await c.execute(
+                    "UPDATE gard_users SET is_blocked=TRUE WHERE user_id=$1",
+                    int(user_id)
+                )
+
+
 async def get_all_audience_users():
     main_owner_id = current_data_owner_id()
     if main_owner_id is None or current_tenant_id() is not None or current_owner_id() != main_owner_id:
