@@ -94,7 +94,10 @@ class Flow(StatesGroup):
 
 
 def is_owner(user_id, feature="strict_entry"):
-    allowed = user_id == OWNER_ID or user_id == db.current_owner_id()
+    if db.current_tenant_id() is None:
+        allowed = int(user_id) == OWNER_ID
+    else:
+        allowed = int(user_id) == int(db.current_owner_id() or -1)
     if not allowed:
         return False
     if db.current_tenant_id() is None:
