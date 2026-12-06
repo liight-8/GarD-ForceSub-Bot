@@ -1522,40 +1522,17 @@ async def rebuild_owner_routes(owner_id, tenant_id=None):
                         SELECT channel_id, 'hourly_post' AS route_kind FROM gard_hourly_feature_channels
                         UNION
                         SELECT channel_id, 'link_rotate' AS route_kind FROM gard_link_rotate_channels
-                        UNION
-                        SELECT value::bigint AS channel_id, 'main' AS route_kind
-                        FROM gard_settings
-                        WHERE key='main_channel_id' AND value ~ '^-?[0-9]+    main_owner_id = current_data_owner_id()
-    if main_owner_id is None or current_tenant_id() is not None or current_owner_id() != main_owner_id:
-        raise PermissionError("Only the Main Owner can inspect all audience data.")
-    owners = [(None, main_owner_id)]
-    owners.extend((user_id, user_id) for user_id in await get_active_admin_ids())
-    result = []
-    for tenant_id, owner_id in owners:
-        async with tenant_context(tenant_id, owner_id):
-            async with acquire() as c:
-                rows = await c.fetch("""
-                    SELECT user_id, username, first_name, joined_at, last_seen, is_blocked
-                    FROM gard_users WHERE user_id <> $1
-                """, int(owner_id))
-                for row in rows:
-                    item = dict(row)
-                    item["owner_id"] = owner_id
-                    result.append(item)
-    result.sort(key=lambda item: (item["joined_at"], item["user_id"]), reverse=True)
-    return result
-
-
-async def get_audience_user_for_owner(owner_id, user_id):
-    main_owner_id = current_data_owner_id()
-    if main_owner_id is None or current_tenant_id() is not None or current_owner_id() != main_owner_id:
-        raise PermissionError("Only the Main Owner can inspect another owner's audience.")
-    tenant_id = None if int(owner_id) == main_owner_id else int(owner_id)
-    async with tenant_context(tenant_id, int(owner_id)):
-        return await get_user(int(user_id))
-
                     ) configured
                 """)
+                main_channel_value = await c.fetchval(
+                    "SELECT value FROM gard_settings WHERE key='main_channel_id'"
+                )
+                if main_channel_value:
+                    try:
+                        channels.append({"channel_id": int(main_channel_value), "route_kind": "main"})
+                    except (TypeError, ValueError):
+                        raise RuntimeError("Saved Main Channel ID is invalid; fix it before starting GarD.")
+
                 invites = await c.fetch("""
                     SELECT channel_id, invite_link, route_kind, audience_user_id FROM (
                         SELECT channel_id, invite_link, channel_type AS route_kind,
@@ -1571,16 +1548,11 @@ async def get_audience_user_for_owner(owner_id, user_id):
                 messages = await c.fetch(
                     "SELECT user_id, chat_id, message_id FROM gard_user_posts"
                 )
+
                 await c.execute("DELETE FROM public.gard_channel_routes WHERE owner_id=$1", owner_id)
-                await c.execute("DELETE FROM public.gard_message_routes WHERE owner_id=$1", owner_id)
-                for item in messages:
-                    await c.execute("""
-                        INSERT INTO public.gard_message_routes(chat_id, message_id, user_id, owner_id)
-                        VALUES($1, $2, $3, $4)
-                        ON CONFLICT(chat_id, message_id) DO UPDATE SET
-                            user_id=EXCLUDED.user_id, owner_id=EXCLUDED.owner_id
-                    """, item["chat_id"], item["message_id"], item["user_id"], owner_id)
                 await c.execute("DELETE FROM public.gard_invite_routes WHERE owner_id=$1", owner_id)
+                await c.execute("DELETE FROM public.gard_message_routes WHERE owner_id=$1", owner_id)
+
                 for item in channels:
                     await c.execute("""
                         INSERT INTO public.gard_channel_routes(channel_id, owner_id, route_kind)
@@ -1590,11 +1562,12 @@ async def get_audience_user_for_owner(owner_id, user_id):
                         "SELECT owner_id FROM public.gard_channel_routes WHERE channel_id=$1",
                         item["channel_id"]
                     )
-                    if int(saved_owner) != owner_id:
+                    if saved_owner is None or int(saved_owner) != owner_id:
                         raise RuntimeError(
                             f"Channel {item['channel_id']} is configured by more than one GarD owner. "
                             "Resolve the duplicate channel assignment before starting the bot."
                         )
+
                 for item in invites:
                     await c.execute("""
                         INSERT INTO public.gard_invite_routes(
@@ -1607,11 +1580,19 @@ async def get_audience_user_for_owner(owner_id, user_id):
                         "SELECT owner_id FROM public.gard_invite_routes WHERE invite_link=$1",
                         item["invite_link"]
                     )
-                    if int(saved_owner) != owner_id:
+                    if saved_owner is None or int(saved_owner) != owner_id:
                         raise RuntimeError(
                             "An invite link is configured in more than one GarD workspace. "
                             "Resolve the duplicate invite link before starting the bot."
                         )
+
+                for item in messages:
+                    await c.execute("""
+                        INSERT INTO public.gard_message_routes(chat_id, message_id, user_id, owner_id)
+                        VALUES($1, $2, $3, $4)
+                        ON CONFLICT(chat_id, message_id) DO UPDATE SET
+                            user_id=EXCLUDED.user_id, owner_id=EXCLUDED.owner_id
+                    """, item["chat_id"], item["message_id"], item["user_id"], owner_id)
 
 
 async def get_all_audience_users():
