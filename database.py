@@ -1536,7 +1536,7 @@ async def rebuild_owner_routes(owner_id, tenant_id=None):
             async with acquire() as c:
                 rows = await c.fetch("""
                     SELECT user_id, username, first_name, joined_at, last_seen, is_blocked
-                    FROM gard_users WHERE started_bot=TRUE AND user_id <> $1
+                    FROM gard_users WHERE user_id <> $1
                 """, int(owner_id))
                 for row in rows:
                     item = dict(row)
