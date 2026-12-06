@@ -197,11 +197,16 @@ def access_router(bot: Bot, main_owner_id: int) -> Router:
             await db.ensure_tenant_schema(user_id, user_id, bot)
             token = secrets.token_urlsafe(12)
             await db.add_admin_access(user_id, None, None, token)
+            await db.rebuild_owner_routes(user_id, user_id)
             saved_token = await db.get_owner_share_token(user_id)
             me = await bot.get_me()
             link = _share_url(me.username, saved_token)
         except Exception:
             log.exception("Could not add New User %s", user_id)
+            try:
+                await db.deactivate_admin_access(user_id)
+            except Exception:
+                pass
             return await message.answer(
                 "Could not safely create this user's workspace. No access was granted. "
                 "Please try again after checking the server logs."
