@@ -988,24 +988,37 @@ def link_rotate_router(bot: Bot, owner_id: int) -> Router:
 
 
 async def link_rotate_worker(bot: Bot):
-    """Background worker that keeps each configured channel on a 5-minute cycle."""
+    """Rotate links independently inside each owner's isolated workspace."""
     while True:
-        if db.current_tenant_id() is not None and not db.is_feature_published("link_rotate"):
-            await asyncio.sleep(5)
-            continue
         try:
-            channel_ids = await due_link_rotate_channels()
-            for channel_id in channel_ids:
+            main_owner_id = db.current_data_owner_id()
+            owners = [(None, main_owner_id)]
+            owners.extend((user_id, user_id) for user_id in await db.get_active_admin_ids())
+            for tenant_id, owner_id in owners:
+                feature_token = db.set_published_features(
+                    ("strict_entry", "link_rotate", "hourly_post", "request_approval")
+                    if tenant_id is not None else ()
+                )
                 try:
-                    await rotate_channel_now(bot, channel_id)
-                    await asyncio.sleep(0.15)
-                except asyncio.CancelledError:
-                    raise
-                except Exception:
-                    log.exception("Link Rotate worker failed for channel %s", channel_id)
-                    await schedule_link_rotate_retry(channel_id)
+                    async with db.tenant_context(tenant_id, owner_id, bot):
+                        channel_ids = await due_link_rotate_channels()
+                        for channel_id in channel_ids:
+                            try:
+                                await rotate_channel_now(bot, channel_id)
+                                await asyncio.sleep(0.15)
+                            except asyncio.CancelledError:
+                                raise
+                            except Exception:
+                                log.exception(
+                                    "Link Rotate worker failed for owner %s, channel %s",
+                                    owner_id, channel_id
+                                )
+                                await schedule_link_rotate_retry(channel_id)
+                finally:
+                    db.reset_published_features(feature_token)
         except asyncio.CancelledError:
             raise
         except Exception:
             log.exception("Link Rotate worker error")
+        await asyncio.sleep(WORKER_POLL_SECONDS)
         await asyncio.sleep(WORKER_POLL_SECONDS)
