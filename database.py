@@ -1291,7 +1291,6 @@ async def deactivate_admin_access(user_id):
                 )
                 await c.execute("DELETE FROM public.gard_channel_routes WHERE owner_id=$1", int(user_id))
                 await c.execute("DELETE FROM public.gard_invite_routes WHERE owner_id=$1", int(user_id))
-                await c.execute("DELETE FROM public.gard_message_routes WHERE owner_id=$1", int(user_id))
                 await c.execute("DELETE FROM public.gard_audience_routes WHERE owner_id=$1", int(user_id))
                 return result.endswith("1")
 
@@ -1552,7 +1551,6 @@ async def rebuild_owner_routes(owner_id, tenant_id=None):
 
                 await c.execute("DELETE FROM public.gard_channel_routes WHERE owner_id=$1", owner_id)
                 await c.execute("DELETE FROM public.gard_invite_routes WHERE owner_id=$1", owner_id)
-                await c.execute("DELETE FROM public.gard_message_routes WHERE owner_id=$1", owner_id)
 
                 for item in channels:
                     await c.execute("""
