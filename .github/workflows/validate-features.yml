@@ -5,6 +5,7 @@ on:
     branches:
       - feature/strict-broadcast-user-analytics
       - feature/master-bot-platform
+      - owner-data-isolation
   pull_request:
     branches:
       - main
@@ -43,7 +44,7 @@ jobs:
       - name: Install test runner
         run: pip install pytest
       - name: Import feature modules
-        run: python -c "import database, keyboards, management_features, hourly_post, request_approval, link_rotate, master_system"
+        run: python -c "import database, keyboards, management_features, hourly_post, request_approval, link_rotate, access_control"
 
       - name: Run platform tests
         run: pytest -q
