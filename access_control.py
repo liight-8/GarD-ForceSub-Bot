@@ -8,6 +8,8 @@ from aiogram.types import (
 )
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.context import FSMContext
+from aiogram.fsm.storage.memory import MemoryStorage
+from aiogram.fsm.storage.base import StorageKey
 from aiogram.dispatcher.middlewares.base import BaseMiddleware
 
 import database as db
@@ -32,15 +34,30 @@ def _share_url(username, token):
     return f"https://t.me/{username}?start={token}"
 
 
-class TenantKeyBuilder:
-    """Namespace FSM state by the active owner as well as Telegram user/chat."""
-    def __init__(self):
-        from aiogram.fsm.storage.base import DefaultKeyBuilder
-        self._base = DefaultKeyBuilder(with_bot_id=True, with_destiny=True)
+class TenantMemoryStorage(MemoryStorage):
+    """Keep FSM drafts and pending flows separate for every owner workspace."""
+    def _tenant_key(self, key):
+        owner_id = int(db.current_owner_id() or 0)
+        return StorageKey(
+            bot_id=key.bot_id,
+            chat_id=key.chat_id,
+            user_id=key.user_id,
+            thread_id=key.thread_id,
+            business_connection_id=key.business_connection_id,
+            destiny=f"{key.destiny}:owner:{owner_id}",
+        )
 
-    def build(self, key, part):
-        tenant = db.current_owner_id()
-        return f"{self._base.build(key, part)}:owner:{int(tenant or 0)}"
+    async def get_state(self, key):
+        return await super().get_state(self._tenant_key(key))
+
+    async def set_state(self, key, state=None):
+        return await super().set_state(self._tenant_key(key), state)
+
+    async def get_data(self, key):
+        return await super().get_data(self._tenant_key(key))
+
+    async def set_data(self, key, data):
+        return await super().set_data(self._tenant_key(key), data)
 
 
 class TenantMiddleware(BaseMiddleware):
