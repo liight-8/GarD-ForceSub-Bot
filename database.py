@@ -817,6 +817,8 @@ async def init_hourly_post_tables():
 async def add_hourly_channel(channel_id, channel_name):
     async with acquire() as c:
         async with c.transaction():
+            if not await _register_channel_route(c, channel_id, "hourly_post"):
+                return False
             result = await c.execute("""
                 INSERT INTO gard_hourly_channels(channel_id, channel_name)
                 VALUES($1, $2) ON CONFLICT(channel_id) DO NOTHING
@@ -853,7 +855,8 @@ async def get_hourly_channels():
 async def remove_hourly_channel(channel_id):
     async with acquire() as c:
         result = await c.execute("DELETE FROM gard_hourly_channels WHERE channel_id=$1", channel_id)
-        return result.endswith("1")
+    await release_channel_route(channel_id)
+    return result.endswith("1")
 
 
 async def get_hourly_channel(channel_id):
@@ -1036,15 +1039,18 @@ async def get_hourly_feature_channels(feature):
 
 async def add_hourly_feature_channel(feature, channel_id, channel_name):
     async with acquire() as c:
-        await c.execute(
-            "INSERT INTO gard_hourly_features(feature) VALUES($1) ON CONFLICT DO NOTHING",
-            feature
-        )
-        result = await c.execute("""
-            INSERT INTO gard_hourly_feature_channels(feature, channel_id, channel_name)
-            VALUES($1, $2, $3) ON CONFLICT(feature, channel_id) DO NOTHING
-        """, feature, channel_id, channel_name)
-        return result.endswith("1")
+        async with c.transaction():
+            if not await _register_channel_route(c, channel_id, "hourly_post"):
+                return False
+            await c.execute(
+                "INSERT INTO gard_hourly_features(feature) VALUES($1) ON CONFLICT DO NOTHING",
+                feature
+            )
+            result = await c.execute("""
+                INSERT INTO gard_hourly_feature_channels(feature, channel_id, channel_name)
+                VALUES($1, $2, $3) ON CONFLICT(feature, channel_id) DO NOTHING
+            """, feature, channel_id, channel_name)
+            return result.endswith("1")
 
 
 async def remove_hourly_feature_channel(feature, channel_id):
@@ -1058,7 +1064,8 @@ async def remove_hourly_feature_channel(feature, channel_id):
                 DELETE FROM gard_hourly_feature_channels
                 WHERE feature=$1 AND channel_id=$2
             """, feature, channel_id)
-            return result.endswith("1")
+    await release_channel_route(channel_id)
+    return result.endswith("1")
 
 
 async def create_hourly_post(feature, channel_id, source_chat, message_ids,
