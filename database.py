@@ -1606,7 +1606,7 @@ async def get_all_audience_users():
     if main_owner_id is None or current_tenant_id() is not None or current_owner_id() != main_owner_id:
         raise PermissionError("Only the Main Owner can inspect all audience data.")
     owners = [(None, main_owner_id)]
-    owners.extend((user_id, user_id) for user_id in await get_active_admin_ids())
+    owners.extend((user_id, user_id) for user_id in await get_all_admin_ids())
     result = []
     for tenant_id, owner_id in owners:
         async with tenant_context(tenant_id, owner_id):
