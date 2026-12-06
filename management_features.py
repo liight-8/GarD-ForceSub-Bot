@@ -85,6 +85,97 @@ def feature_router(bot: Bot, owner_id: int) -> Router:
         )
         await target.edit_text(text, reply_markup=profile_keyboard())
 
+    async def show_all_users(target, page=1):
+        users = await db.get_all_audience_users()
+        page_size = 10
+        pages = max(1, (len(users) + page_size - 1) // page_size)
+        page = max(1, min(int(page), pages))
+        start = (page - 1) * page_size
+        selected = users[start:start + page_size]
+        text = (
+            "ALL USERS — ALL WORKSPACES\n\n"
+            f"Total audience members: {len(users)}\n"
+            f"Page: {page} / {pages}\n\n"
+        )
+        rows = []
+        for item in selected:
+            owner_label = "Main Owner" if item["owner_id"] == owner_id else f"New User {item['owner_id']}"
+            name = item["first_name"] or "No name"
+            username = f"@{item['username']}" if item["username"] else "No username"
+            status = "Blocked" if item["is_blocked"] else "Active"
+            text += (
+                f"{name} | {username}\n"
+                f"User ID: {item['user_id']}\n"
+                f"Workspace: {owner_label}\n"
+                f"Status: {status}\n\n"
+            )
+            rows.append([button(f"{item['user_id']} · {owner_label}", f"stats_all_profile:{item['owner_id']}:{item['user_id']}")])
+        if not selected:
+            text += "No audience members have started the bot yet."
+        nav = []
+        if page > 1:
+            nav.append(button("Prev", f"stats_all_page:{page-1}"))
+        if page < pages:
+            nav.append(button("Next", f"stats_all_page:{page+1}"))
+        if nav:
+            rows.append(nav)
+        rows.append([button("Back to Statistics", "owner_stats")])
+        await target.edit_text(text, reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+
+    def is_main_owner(user_id):
+        return (
+            int(user_id) == int(owner_id)
+            and db.current_tenant_id() is None
+            and db.current_owner_id() == int(owner_id)
+        )
+
+    @router.callback_query(F.data == "stats_all_users")
+    async def stats_all_users(call: CallbackQuery):
+        if not is_main_owner(call.from_user.id):
+            return await call.answer("Access denied.", show_alert=True)
+        await show_all_users(call.message, 1)
+        await call.answer()
+
+    @router.callback_query(F.data.startswith("stats_all_page:"))
+    async def stats_all_page(call: CallbackQuery):
+        if not is_main_owner(call.from_user.id):
+            return await call.answer("Access denied.", show_alert=True)
+        try:
+            page = int(call.data.split(":", 1)[1])
+        except ValueError:
+            return await call.answer("Invalid page.", show_alert=True)
+        await show_all_users(call.message, page)
+        await call.answer()
+
+    @router.callback_query(F.data.startswith("stats_all_profile:"))
+    async def stats_all_profile(call: CallbackQuery):
+        if not is_main_owner(call.from_user.id):
+            return await call.answer("Access denied.", show_alert=True)
+        try:
+            _, _, owner_raw, user_raw = call.data.split(":")
+            workspace_owner = int(owner_raw)
+            user_id = int(user_raw)
+        except ValueError:
+            return await call.answer("Invalid user.", show_alert=True)
+        user = await db.get_audience_user_for_owner(workspace_owner, user_id)
+        if not user:
+            return await call.answer("User not found in that workspace.", show_alert=True)
+        username = f"@{user['username']}" if user["username"] else "Not set"
+        workspace = "Main Owner" if workspace_owner == owner_id else f"New User {workspace_owner}"
+        await call.message.edit_text(
+            "AUDIENCE PROFILE\n\n"
+            f"Telegram User ID: {user['user_id']}\n"
+            f"Username: {username}\n"
+            f"First Name: {user['first_name'] or 'Not set'}\n"
+            f"Workspace: {workspace}\n"
+            f"Registration Date: {fmt_date(user['joined_at'])}\n"
+            f"Account Status: {'Blocked' if user['is_blocked'] else 'Active'}",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [button("Back to All Users", "stats_all_users")]
+            ])
+        )
+        await call.answer()
+
     @router.callback_query(F.data == "stats_overview")
     async def stats_overview(call: CallbackQuery):
         if not owner(call.from_user.id):
