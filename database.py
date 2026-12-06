@@ -1393,6 +1393,12 @@ async def _refresh_channel_route(conn, channel_id):
             UNION ALL
             SELECT 1 FROM gard_request_approval_channels WHERE channel_id=$1
             UNION ALL
+            SELECT 1 FROM gard_hourly_channels WHERE channel_id=$1
+            UNION ALL
+            SELECT 1 FROM gard_hourly_feature_channels WHERE channel_id=$1
+            UNION ALL
+            SELECT 1 FROM gard_link_rotate_channels WHERE channel_id=$1
+            UNION ALL
             SELECT 1 FROM gard_settings WHERE key='main_channel_id' AND value=$1::text
         )
     """, int(channel_id))
@@ -1401,6 +1407,16 @@ async def _refresh_channel_route(conn, channel_id):
             "DELETE FROM public.gard_channel_routes WHERE channel_id=$1 AND owner_id=$2",
             int(channel_id), int(owner_id)
         )
+
+
+async def claim_channel_route(channel_id, route_kind):
+    async with acquire() as c:
+        return await _register_channel_route(c, channel_id, route_kind)
+
+
+async def release_channel_route(channel_id):
+    async with acquire() as c:
+        await _refresh_channel_route(c, channel_id)
 
 
 async def get_owner_for_channel(channel_id):
