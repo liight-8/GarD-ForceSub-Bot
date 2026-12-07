@@ -72,8 +72,12 @@ def hourly_post_router(bot: Bot, owner_id: int) -> Router:
         )
 
     async def show_notify(target):
+        current = "ON" if await db.get_notify_setting("hourly_post") else "OFF"
         await target.edit_text(
-            "NOTIFY\n\nChoose whether Telegram should send a notification when Hourly Post publishes content.\n\nON: Notify channel subscribers.\nOFF: Publish silently without a notification.",
+            "NOTIFY\n\n"
+            f"Current setting: {current}\n\n"
+            "Choose whether Telegram should send a notification when Hourly Post publishes content.\n\n"
+            "ON: Notify channel subscribers.\nOFF: Publish silently without a notification.",
             reply_markup=kb([
                 [btn("ON", "hp:notify:set:on"), btn("OFF", "hp:notify:set:off")],
                 [btn("Back", "hp:home")]
