@@ -97,7 +97,6 @@ def hourly_post_router(bot: Bot, owner_id: int) -> Router:
             reply_markup=kb([
                 [btn("Channel", f"hp:channels:{feature}")],
                 [btn("Upload Post", f"hp:upload:{feature}")],
-                [btn("Notify", "hp:notify")],
                 [btn(status, f"hp:toggle:{feature}")],
                 [btn("Back", "hp:home")]
             ])
