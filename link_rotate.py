@@ -43,6 +43,7 @@ def link_rotate_home_keyboard():
     # Keep this layout intentionally minimal: Channel | Upload Post, then Back.
     return kb([
         [btn("Channel", "lr:channels"), btn("Upload Post", "lr:upload")],
+        [btn("Notify", "lr:notify")],
         [btn("Back", "owner_back")],
     ])
 
@@ -380,9 +381,7 @@ def link_rotate_router(bot: Bot, owner_id: int) -> Router:
     router = Router(name="gard-link-rotate")
 
     def is_owner(user_id):
-        if db.current_tenant_id() is None:
-            return int(user_id) == int(owner_id)
-        return int(user_id) == int(db.current_owner_id() or -1) and db.is_feature_published('link_rotate')
+        return int(user_id) == int(owner_id) and db.current_tenant_id() is None
 
     async def show_home(target):
         await target.edit_text(
@@ -393,6 +392,15 @@ def link_rotate_router(bot: Bot, owner_id: int) -> Router:
             "UPLOAD POST\nMaintain a separate destination list, prepare a post, review its preview, and confirm before publishing.\n\n"
             "SETUP REQUIREMENTS\nThe bot must be an administrator with Post Messages and Invite Users permissions. Keep the bot running for automatic updates.",
             reply_markup=link_rotate_home_keyboard(),
+        )
+
+    async def show_notify(target):
+        await target.edit_text(
+            "NOTIFY\n\nChoose whether Telegram should send a notification when Link Rotate publishes a post.\n\nON: Notify channel subscribers.\nOFF: Publish silently without a notification.",
+            reply_markup=kb([
+                [btn("ON", "lr:notify:set:on"), btn("OFF", "lr:notify:set:off")],
+                [btn("Back", "lr:home")]
+            ])
         )
 
     async def show_channels(target):
@@ -480,6 +488,24 @@ def link_rotate_router(bot: Bot, owner_id: int) -> Router:
         await state.clear()
         await show_home(call.message)
         await call.answer()
+
+    @router.callback_query(F.data == "lr:notify")
+    async def notify_menu(call: CallbackQuery):
+        if not is_owner(call.from_user.id):
+            return await call.answer("Access denied.", show_alert=True)
+        await show_notify(call.message)
+        await call.answer()
+
+    @router.callback_query(F.data.startswith("lr:notify:set:"))
+    async def notify_set(call: CallbackQuery):
+        if not is_owner(call.from_user.id):
+            return await call.answer("Access denied.", show_alert=True)
+        value = call.data.rsplit(":", 1)[1]
+        if value not in ("on", "off"):
+            return await call.answer("Invalid notification setting.", show_alert=True)
+        await db.set_notify_setting("link_rotate", value == "on")
+        await show_notify(call.message)
+        await call.answer(f"Notify {value.upper()}")
 
     @router.callback_query(F.data == "lr:channels")
     async def channels(call: CallbackQuery, state: FSMContext):
@@ -943,6 +969,7 @@ def link_rotate_router(bot: Bot, owner_id: int) -> Router:
         button_text = data["lr_button_text"]
         await call.message.edit_reply_markup(reply_markup=None)
         await call.answer("Publishing confirmed.")
+        notify = await db.get_notify_setting("link_rotate")
         sent_count = 0
         failed_channels = []
         upload_destination_ids = {
@@ -960,6 +987,7 @@ def link_rotate_router(bot: Bot, owner_id: int) -> Router:
                     from_chat_id=data["lr_source_chat"],
                     message_id=data["lr_source_message"],
                     reply_markup=invite_keyboard(button_text, invite_link),
+                    disable_notification=not notify,
                 )
                 await add_link_rotate_post(
                     channel_id,
@@ -994,37 +1022,29 @@ def link_rotate_router(bot: Bot, owner_id: int) -> Router:
 
 
 async def link_rotate_worker(bot: Bot):
-    """Rotate links independently inside each owner's isolated workspace."""
+    """Rotate links only for the personal Main Owner workspace."""
     while True:
         try:
             main_owner_id = db.current_data_owner_id()
-            owners = [(None, main_owner_id)]
-            owners.extend((user_id, user_id) for user_id in await db.get_active_admin_ids())
-            for tenant_id, owner_id in owners:
-                feature_token = db.set_published_features(
-                    ("strict_entry", "link_rotate", "hourly_post", "request_approval")
-                    if tenant_id is not None else ()
-                )
-                try:
-                    async with db.tenant_context(tenant_id, owner_id, bot):
-                        channel_ids = await due_link_rotate_channels()
-                        for channel_id in channel_ids:
-                            try:
-                                await rotate_channel_now(bot, channel_id)
-                                await asyncio.sleep(0.15)
-                            except asyncio.CancelledError:
-                                raise
-                            except Exception:
-                                log.exception(
-                                    "Link Rotate worker failed for owner %s, channel %s",
-                                    owner_id, channel_id
-                                )
-                                await schedule_link_rotate_retry(channel_id)
-                finally:
-                    db.reset_published_features(feature_token)
+            if main_owner_id is None:
+                await asyncio.sleep(WORKER_POLL_SECONDS)
+                continue
+            async with db.tenant_context(None, main_owner_id, bot):
+                channel_ids = await due_link_rotate_channels()
+                for channel_id in channel_ids:
+                    try:
+                        await rotate_channel_now(bot, channel_id)
+                        await asyncio.sleep(0.15)
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception:
+                        log.exception(
+                            "Link Rotate worker failed for owner %s, channel %s",
+                            main_owner_id, channel_id
+                        )
+                        await schedule_link_rotate_retry(channel_id)
         except asyncio.CancelledError:
             raise
         except Exception:
             log.exception("Link Rotate worker error")
-        await asyncio.sleep(WORKER_POLL_SECONDS)
         await asyncio.sleep(WORKER_POLL_SECONDS)
