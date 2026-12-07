@@ -540,7 +540,7 @@ async def get_broadcast_stats():
 async def get_user(user_id):
     async with acquire() as c:
         row = await c.fetchrow("""
-            SELECT user_id, username, first_name, joined_at, last_seen, is_blocked
+            SELECT user_id, username, first_name, joined_at, last_seen, is_blocked, started_bot
             FROM gard_users WHERE user_id=$1
         """, user_id)
         return dict(row) if row else None
