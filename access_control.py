@@ -118,6 +118,13 @@ class TenantMiddleware(BaseMiddleware):
                         blocked_route = True
                 if not blocked_route and owner_id is None and user_id is not None:
                     owner_id = await db.get_audience_route(user_id)
+                    # In personal single-owner mode, a normal /start (without
+                    # a deep-link payload) should still open the audience panel.
+                    # Bind the user to the only workspace so their later messages
+                    # and callbacks continue to resolve to the same owner.
+                    if owner_id is None and parts and parts[0].split("@", 1)[0] == "/start":
+                        owner_id = self.main_owner_id
+                        await db.set_audience_route(user_id, owner_id)
             elif user_id is not None:
                 owner_id = await db.get_audience_route(user_id)
         except Exception:
