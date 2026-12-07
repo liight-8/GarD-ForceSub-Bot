@@ -377,11 +377,14 @@ def _fmt_time(value):
     return value.astimezone(IST).strftime("%d %b %Y, %I:%M %p IST")
 
 
-def link_rotate_router(bot: Bot, owner_id: int) -> Router:
+def link_rotate_router(bot: Bot, owner_id: int, owner_ids=None) -> Router:
+    authorized_owner_ids = {int(owner_id)}
+    if owner_ids:
+        authorized_owner_ids.update(int(value) for value in owner_ids)
     router = Router(name="gard-link-rotate")
 
     def is_owner(user_id):
-        return int(user_id) == int(owner_id) and db.current_tenant_id() is None
+        return int(user_id) in authorized_owner_ids and db.current_tenant_id() is None
 
     async def show_home(target):
         await target.edit_text(
