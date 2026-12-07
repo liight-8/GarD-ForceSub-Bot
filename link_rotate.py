@@ -395,8 +395,12 @@ def link_rotate_router(bot: Bot, owner_id: int) -> Router:
         )
 
     async def show_notify(target):
+        current = "ON" if await db.get_notify_setting("link_rotate") else "OFF"
         await target.edit_text(
-            "NOTIFY\n\nChoose whether Telegram should send a notification when Link Rotate publishes a post.\n\nON: Notify channel subscribers.\nOFF: Publish silently without a notification.",
+            "NOTIFY\n\n"
+            f"Current setting: {current}\n\n"
+            "Choose whether Telegram should send a notification when Link Rotate publishes a post.\n\n"
+            "ON: Notify channel subscribers.\nOFF: Publish silently without a notification.",
             reply_markup=kb([
                 [btn("ON", "lr:notify:set:on"), btn("OFF", "lr:notify:set:off")],
                 [btn("Back", "lr:home")]
