@@ -412,8 +412,7 @@ async def owner_menu(callback: CallbackQuery, state: FSMContext):
     await state.clear()
 
     if key == "owner_back":
-        text = "Hello there,
-Nobody is coming to save your condition.✨"
+        text = "Hello there,\nNobody is coming to save your condition.✨"
         markup = owner_main_keyboard()
 
     elif key == "owner_strict":
