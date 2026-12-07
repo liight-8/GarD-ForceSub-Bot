@@ -40,8 +40,11 @@ class TenantMemoryStorage(MemoryStorage):
 
 class TenantMiddleware(BaseMiddleware):
     """Resolve every update to exactly one owner's isolated database schema."""
-    def __init__(self, main_owner_id: int, bot: Bot):
+    def __init__(self, main_owner_id: int, bot: Bot, owner_ids=None):
         self.main_owner_id = int(main_owner_id)
+        self.owner_ids = {self.main_owner_id}
+        if owner_ids:
+            self.owner_ids.update(int(value) for value in owner_ids)
         self.bot = bot
 
     async def __call__(self, handler, event, data):
@@ -95,7 +98,7 @@ class TenantMiddleware(BaseMiddleware):
                             owner_id = message_owner
                         else:
                             blocked_route = True
-                if not blocked_route and owner_id is None and user_id == self.main_owner_id:
+                if not blocked_route and owner_id is None and user_id in self.owner_ids:
                     owner_id = self.main_owner_id
                 elif not blocked_route and owner_id is None and user_id is not None and await db.is_admin_access(user_id):
                     owner_id = user_id
