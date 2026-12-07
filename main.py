@@ -9,7 +9,7 @@ from dotenv import load_dotenv
 from aiohttp import web
 
 from aiogram import Bot, Dispatcher, F
-from aiogram.filters import CommandStart
+from aiogram.filters import Command, CommandStart
 from aiogram.types import (
     Message, CallbackQuery, ChatJoinRequest,
     InlineKeyboardMarkup, InlineKeyboardButton
@@ -297,43 +297,30 @@ async def start_handler(message: Message, state: FSMContext):
     await state.clear()
     user = message.from_user
 
-    # Never write an unassigned audience member into the Main Owner's data.
-    if db.current_owner_id() is None and user.id != OWNER_ID:
-        await message.answer(
-            "Please open GarD using the personal audience link shared by the channel owner."
-        )
-        return
-
-    if is_owner(user.id):
+    # Owner /start must always show a fresh Owner Panel in the current chat.
+    # Do not edit an old audience-post message or append the audience URL here.
+    if user.id == OWNER_ID:
         markup = owner_main_keyboard()
         greeting = "Hello Sir, it’s a pleasure to connect with you.✨"
-        target = await db.get_user_message(user.id)
-        if target and await safe_edit(target[0], target[1], greeting, markup):
-            pass
-        else:
-            post = await message.answer(greeting, reply_markup=markup)
-            await db.save_user_message(user.id, post.chat.id, post.message_id)
+        await message.answer(greeting, reply_markup=markup)
+        return
 
-        # The Main Owner can retrieve the personal audience link from /start.
-        share_owner_id = OWNER_ID
-        token = await db.get_owner_share_token(share_owner_id)
-        me = await bot.get_me()
-        if token:
-            label = "Your audience link"
-            await message.answer(
-                f"{label}:\nhttps://t.me/{me.username}?start={token}\n\n"
-                "Share this link with your audience. Their records will be stored in your personal GarD workspace.",
-                disable_web_page_preview=True
-            )
+    # Personal single-owner mode: a normal /start should open this owner's
+    # audience experience even when the user has not received a deep link.
+    # Persist the route so subsequent callbacks and messages resolve correctly.
+    if db.current_owner_id() is None:
+        try:
+            await db.set_audience_route(user.id, OWNER_ID)
+        except Exception:
+            log.exception("Could not register audience route for user %s", user.id)
+            await message.answer("GarD is temporarily unavailable. Please try again shortly.")
+            return
+        async with db.tenant_context(None, OWNER_ID, bot):
+            await start_handler(message, state)
         return
 
     await db.save_user(user.id, user.username, user.first_name, started=True)
 
-    if db.current_owner_id() is None:
-        await message.answer(
-            "Please open GarD using the personal audience link shared by the channel owner."
-        )
-        return
     if db.current_tenant_id() is not None and not db.is_feature_published("strict_entry"):
         await message.answer("Welcome! You are now registered with this bot.")
         return
@@ -341,6 +328,23 @@ async def start_handler(message: Message, state: FSMContext):
     post = await message.answer("Loading...")
     await db.save_user_message(user.id, post.chat.id, post.message_id)
     await render_user_post(user.id)
+
+
+@dp.message(Command("audience"))
+async def audience_link_handler(message: Message):
+    if not is_owner(message.from_user.id):
+        return await message.answer("Access denied.")
+
+    token = await db.get_owner_share_token(OWNER_ID)
+    if not token:
+        return await message.answer("The audience link is not available yet. Please contact the bot administrator.")
+
+    me = await bot.get_me()
+    await message.answer(
+        f"Your audience link:\\nhttps://t.me/{me.username}?start={token}\\n\\n"
+        "Share this link with your audience. Their records will be stored in your personal GarD workspace.",
+        disable_web_page_preview=True
+    )
 
 
 @dp.callback_query(F.data == "force_done")
