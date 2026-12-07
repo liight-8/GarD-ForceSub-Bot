@@ -1,3 +1,8 @@
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 from keyboards import owner_main_keyboard, stats_keyboard
 from link_rotate import link_rotate_home_keyboard
 
