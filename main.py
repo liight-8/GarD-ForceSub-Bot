@@ -493,6 +493,7 @@ async def owner_menu(callback: CallbackQuery, state: FSMContext):
             "Automatically refresh invite buttons on published channel posts.\n"
             "CHANNEL: Manage the original rotation channel list. This section is unchanged.\n"
             "UPLOAD POST: Manage a separate destination list, prepare a post, preview it, and confirm before publishing.\n"
+            "NOTIFY: Choose ON to notify subscribers or OFF to publish silently.\n"
             "Rotation interval: Every 5 minutes.\n\n"
             "SETUP: Add GarD as an administrator with Post Messages and Invite Users permissions."
         )
