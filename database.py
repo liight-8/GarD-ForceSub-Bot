@@ -444,6 +444,29 @@ async def get_instructions():
         return await c.fetchval("SELECT value FROM gard_settings WHERE key='instructions'") or ""
 
 
+_NOTIFY_KEYS = {"hourly_post": "hourly_post_notify", "link_rotate": "link_rotate_notify"}
+
+
+async def get_notify_setting(feature):
+    key = _NOTIFY_KEYS.get(str(feature))
+    if not key:
+        raise ValueError("Unknown notification feature.")
+    async with acquire() as c:
+        value = await c.fetchval("SELECT value FROM gard_settings WHERE key=$1", key)
+        return str(value).lower() not in ("0", "false", "off", "no") if value is not None else True
+
+
+async def set_notify_setting(feature, enabled):
+    key = _NOTIFY_KEYS.get(str(feature))
+    if not key:
+        raise ValueError("Unknown notification feature.")
+    async with acquire() as c:
+        await c.execute("""
+            INSERT INTO gard_settings(key, value) VALUES($1, $2)
+            ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value
+        """, key, "true" if enabled else "false")
+
+
 async def save_user_request(user_id, channel_id):
     async with acquire() as c:
         await c.execute("""
@@ -1294,10 +1317,29 @@ async def deactivate_admin_access(user_id):
                     "UPDATE public.gard_owner_share_tokens SET active=FALSE WHERE owner_id=$1",
                     int(user_id)
                 )
-                # Keep old route ownership reserved. Inactive share tokens make
-                # these routes unusable, and retaining them prevents another
-                # workspace from inheriting a still-live Telegram invite link.
                 return result.endswith("1")
+
+
+async def deactivate_all_admin_access(main_owner_id):
+    """Disable all legacy New User access without deleting their saved data."""
+    main_owner_id = int(main_owner_id)
+    async with tenant_context(None, None):
+        async with acquire() as c:
+            async with c.transaction():
+                await c.execute("""
+                    UPDATE public.gard_admin_access
+                    SET active=FALSE, updated_at=NOW()
+                    WHERE user_id <> $1
+                """, main_owner_id)
+                await c.execute("""
+                    UPDATE public.gard_owner_share_tokens
+                    SET active=FALSE
+                    WHERE owner_id <> $1
+                """, main_owner_id)
+                await c.execute("""
+                    DELETE FROM public.gard_audience_routes
+                    WHERE owner_id <> $1
+                """, main_owner_id)
 
 
 async def is_admin_access(user_id):
@@ -1614,60 +1656,49 @@ async def rebuild_owner_routes(owner_id, tenant_id=None):
 
 
 async def get_all_started_user_ids():
-    """Main Owner-only, deduplicated broadcast audience across active workspaces."""
+    """Return only the personal Main Owner audience for broadcasts."""
     main_owner_id = current_data_owner_id()
     if main_owner_id is None or current_tenant_id() is not None or current_owner_id() != main_owner_id:
-        raise PermissionError("Only the Main Owner can broadcast across workspaces.")
-    owners = [(None, main_owner_id)]
-    owners.extend((user_id, user_id) for user_id in await get_active_admin_ids())
-    recipients = set()
-    for tenant_id, owner_id in owners:
-        async with tenant_context(tenant_id, owner_id):
-            async with acquire() as c:
-                rows = await c.fetch("""
-                    SELECT user_id FROM gard_users
-                    WHERE started_bot=TRUE AND is_blocked=FALSE AND user_id <> $1
-                """, int(owner_id))
-                recipients.update(int(row["user_id"]) for row in rows)
-    return sorted(recipients)
+        raise PermissionError("Only the Main Owner can broadcast to the personal audience.")
+    async with tenant_context(None, main_owner_id):
+        async with acquire() as c:
+            rows = await c.fetch("""
+                SELECT user_id FROM gard_users
+                WHERE started_bot=TRUE AND is_blocked=FALSE AND user_id <> $1
+                ORDER BY user_id
+            """, int(main_owner_id))
+            return [int(row["user_id"]) for row in rows]
 
 
 async def mark_user_blocked_for_all(user_id):
-    """Update blocked status in every active workspace that contains this audience member."""
+    """Mark a blocked recipient only in the Main Owner's audience records."""
     main_owner_id = current_data_owner_id()
     if main_owner_id is None or current_tenant_id() is not None or current_owner_id() != main_owner_id:
-        raise PermissionError("Only the Main Owner can update global audience status.")
-    owners = [(None, main_owner_id)]
-    owners.extend((owner_id, owner_id) for owner_id in await get_active_admin_ids())
-    for tenant_id, owner_id in owners:
-        async with tenant_context(tenant_id, owner_id):
-            async with acquire() as c:
-                await c.execute(
-                    "UPDATE gard_users SET is_blocked=TRUE WHERE user_id=$1",
-                    int(user_id)
-                )
+        raise PermissionError("Only the Main Owner can update audience status.")
+    async with tenant_context(None, main_owner_id):
+        async with acquire() as c:
+            await c.execute(
+                "UPDATE gard_users SET is_blocked=TRUE WHERE user_id=$1",
+                int(user_id)
+            )
 
 
 async def get_all_audience_users():
+    """Return audience records from the personal Main Owner workspace only."""
     main_owner_id = current_data_owner_id()
     if main_owner_id is None or current_tenant_id() is not None or current_owner_id() != main_owner_id:
-        raise PermissionError("Only the Main Owner can inspect all audience data.")
-    owners = [(None, main_owner_id)]
-    owners.extend((user_id, user_id) for user_id in await get_all_admin_ids())
-    result = []
-    for tenant_id, owner_id in owners:
-        async with tenant_context(tenant_id, owner_id):
-            async with acquire() as c:
-                rows = await c.fetch("""
-                    SELECT user_id, username, first_name, joined_at, last_seen, is_blocked, started_bot
-                    FROM gard_users WHERE user_id <> $1
-                """, int(owner_id))
-                for row in rows:
-                    item = dict(row)
-                    item["owner_id"] = owner_id
-                    result.append(item)
-    result.sort(key=lambda item: (item["joined_at"], item["user_id"]), reverse=True)
-    return result
+        raise PermissionError("Only the Main Owner can inspect the personal audience.")
+    async with tenant_context(None, main_owner_id):
+        async with acquire() as c:
+            rows = await c.fetch("""
+                SELECT user_id, username, first_name, joined_at, last_seen, is_blocked, started_bot
+                FROM gard_users WHERE user_id <> $1
+                ORDER BY joined_at DESC, user_id DESC
+            """, int(main_owner_id))
+            result = [dict(row) for row in rows]
+            for item in result:
+                item["owner_id"] = main_owner_id
+            return result
 
 
 async def get_owner_workspace_snapshot(owner_id):
