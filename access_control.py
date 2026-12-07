@@ -106,7 +106,7 @@ class TenantMiddleware(BaseMiddleware):
                     # An audience callback without a message-owner record must
                     # never fall back to the user's most recently opened workspace.
                     blocked_route = True
-            elif user_id == self.main_owner_id:
+            elif user_id in self.owner_ids:
                 owner_id = self.main_owner_id
             elif user_id is not None and await db.is_admin_access(user_id):
                 owner_id = user_id
