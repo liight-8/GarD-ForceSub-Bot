@@ -5,6 +5,7 @@ on:
     branches:
       - feature/strict-broadcast-user-analytics
       - owner-data-isolation
+      - personal-owner-*
   pull_request:
     branches:
       - main
