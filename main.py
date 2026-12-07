@@ -16,7 +16,6 @@ from aiogram.types import (
 )
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.context import FSMContext
-from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.exceptions import TelegramForbiddenError, TelegramBadRequest, TelegramRetryAfter
 
 import database as db
@@ -307,7 +306,7 @@ async def start_handler(message: Message, state: FSMContext):
             post = await message.answer(greeting, reply_markup=markup)
             await db.save_user_message(user.id, post.chat.id, post.message_id)
 
-        # A New User receives their own audience link whenever they open /start.
+        # The Main Owner can retrieve the personal audience link from /start.
         share_owner_id = OWNER_ID
         token = await db.get_owner_share_token(share_owner_id)
         me = await bot.get_me()
@@ -315,7 +314,7 @@ async def start_handler(message: Message, state: FSMContext):
             label = "Your audience link"
             await message.answer(
                 f"{label}:\nhttps://t.me/{me.username}?start={token}\n\n"
-                "Share this link with your audience. Their data will be stored only in your workspace.",
+                "Share this link with your audience. Their records will be stored in your personal GarD workspace.",
                 disable_web_page_preview=True
             )
         return
