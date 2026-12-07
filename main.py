@@ -303,8 +303,7 @@ async def start_handler(message: Message, state: FSMContext):
     # The audience URL is available separately through /audience.
     if user.id in OWNER_IDS:
         markup = owner_main_keyboard()
-        greeting = "Hello there,
-Nobody is coming to save your condition.✨"
+        greeting = "Hello there,\nNobody is coming to save your condition.✨"
         await message.answer(greeting, reply_markup=markup)
         return
 
