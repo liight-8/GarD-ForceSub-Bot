@@ -16,13 +16,10 @@ from aiogram.types import (
 )
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.context import FSMContext
-from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.exceptions import TelegramForbiddenError, TelegramBadRequest, TelegramRetryAfter
 
 import database as db
-from access_control import (
-    TenantMiddleware, TenantMemoryStorage, access_router
-)
+from access_control import TenantMiddleware, TenantMemoryStorage
 
 from management_features import feature_router
 from request_approval import request_approval_router, process_request_approval_join
@@ -36,7 +33,6 @@ from link_rotate import (
 
 from keyboards import (
     owner_main_keyboard,
-    new_user_main_keyboard,
     back_keyboard,
     force_sub_keyboard,
     main_channel_keyboard,
@@ -91,17 +87,8 @@ class Flow(StatesGroup):
 
 
 def is_owner(user_id, feature="strict_entry"):
-    if db.current_tenant_id() is None:
-        allowed = int(user_id) == OWNER_ID
-    else:
-        allowed = int(user_id) == int(db.current_owner_id() or -1)
-    if not allowed:
-        return False
-    if db.current_tenant_id() is None:
-        return True
-    if feature == "main_owner_only":
-        return False
-    return feature is None or db.is_feature_published(feature)
+    # GarD is a personal bot: only OWNER_ID can operate the owner panel.
+    return int(user_id) == OWNER_ID and db.current_tenant_id() is None
 
 
 async def safe_edit(chat_id, message_id, text, markup=None):
@@ -241,14 +228,22 @@ async def render_user_post(user_id):
     if all_force_done:
         # Advance this same saved message to the unlocked stage.
         # Do not repeat Force-channel status rows or DONE buttons on this stage.
-        text = "✅Access Unlocked!\nYou can now join our channel below."
+        text = "ACCESS UNLOCKED\n\nYou can now join the Target Channel below."
     else:
         text_parts = []
         if instructions:
             text_parts.append(instructions)
+        text_parts.append(
+            "HOW TO COMPLETE\n"
+            "1. Tap each JOIN button below.\n"
+            "2. Join the channel or submit its Join Request.\n"
+            "3. Wait until the status changes to Done.\n"
+            "4. When every requirement is complete, the Target Channel button will appear.\n\n"
+            "If your status does not refresh, send /start again."
+        )
         if status_lines:
             text_parts.append("\n".join(status_lines))
-        text = "\n\n".join(text_parts) if text_parts else " "
+        text = "\n\n".join(text_parts)
 
     # If the user is already in the Main Channel, show the configured ending text.
     if all_force_done and main_channel_id:
@@ -310,12 +305,8 @@ async def start_handler(message: Message, state: FSMContext):
         return
 
     if is_owner(user.id):
-        if db.current_tenant_id() is not None:
-            markup = new_user_main_keyboard()
-            greeting = "OWNER PANEL"
-        else:
-            markup = owner_main_keyboard()
-            greeting = "Hello Sir, it’s a pleasure to connect with you.✨"
+        markup = owner_main_keyboard()
+        greeting = "Hello Sir, it’s a pleasure to connect with you.✨"
         target = await db.get_user_message(user.id)
         if target and await safe_edit(target[0], target[1], greeting, markup):
             pass
@@ -323,15 +314,15 @@ async def start_handler(message: Message, state: FSMContext):
             post = await message.answer(greeting, reply_markup=markup)
             await db.save_user_message(user.id, post.chat.id, post.message_id)
 
-        # A New User receives their own audience link whenever they open /start.
-        share_owner_id = db.current_owner_id()
+        # The Main Owner can retrieve the personal audience link from /start.
+        share_owner_id = OWNER_ID
         token = await db.get_owner_share_token(share_owner_id)
         me = await bot.get_me()
         if token:
-            label = "Your personal audience link" if db.current_tenant_id() is not None else "Main Owner audience link"
+            label = "Your audience link"
             await message.answer(
                 f"{label}:\nhttps://t.me/{me.username}?start={token}\n\n"
-                "Share this link with your audience. Their data will be stored only in your workspace.",
+                "Share this link with your audience. Their records will be stored in your personal GarD workspace.",
                 disable_web_page_preview=True
             )
         return
@@ -416,8 +407,8 @@ async def owner_menu(callback: CallbackQuery, state: FSMContext):
     await state.clear()
 
     if key == "owner_back":
-        text = "OWNER PANEL" if db.current_tenant_id() is not None else "Hello Sir, it’s a pleasure to connect with you.✨"
-        markup = new_user_main_keyboard() if db.current_tenant_id() is not None else owner_main_keyboard()
+        text = "Hello Sir, it’s a pleasure to connect with you.✨"
+        markup = owner_main_keyboard()
 
     elif key == "owner_strict":
         text = (
@@ -502,20 +493,27 @@ async def owner_menu(callback: CallbackQuery, state: FSMContext):
             "Automatically refresh invite buttons on published channel posts.\n"
             "CHANNEL: Manage the original rotation channel list. This section is unchanged.\n"
             "UPLOAD POST: Manage a separate destination list, prepare a post, preview it, and confirm before publishing.\n"
+            "NOTIFY: Choose ON to notify subscribers or OFF to publish silently.\n"
             "Rotation interval: Every 5 minutes.\n\n"
             "SETUP: Add GarD as an administrator with Post Messages and Invite Users permissions."
         )
         markup = link_rotate_home_keyboard()
 
     elif key == "owner_hourly_post":
-        text = "This feature is coming soon."
-        markup = back_keyboard("owner_back")
+        text = (
+            "HOURLY POST\n\n"
+            "Publish saved content automatically at a fixed interval or at a selected future date and time.\n\n"
+            "Open Hourly Post to manage destinations, upload content, choose timing and set Notify ON or OFF."
+        )
+        markup = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="Open Hourly Post", callback_data="hp:home")],
+            [InlineKeyboardButton(text="Back", callback_data="owner_back")]
+        ])
 
     elif key == "owner_broadcast":
         text = (
             "BROADCAST\n\n"
-            "Send a message to the audience registered through your Main Owner sharing link. "
-            "New Users' audiences are never included."
+            "Send a message to the audience registered through your personal GarD audience link."
         )
         markup = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="New Broadcast", callback_data="broadcast_start")],
@@ -532,14 +530,14 @@ async def owner_menu(callback: CallbackQuery, state: FSMContext):
 
     elif key == "owner_stats":
         text = (
-            "USER MANAGEMENT\n\n"
+            "STATISTICS\n\n"
             "Review your registered audience and monitor growth.\n\n"
             "FEATURES\n\n"
             "• OVERVIEW — Total, active, blocked and recently registered users.\n"
             "• USER DETAILS — Browse profiles or search by Telegram ID.\n"
             "• GROWTH STATS — Compare daily, weekly and monthly growth.\n"
             "• ACTIVITY — Review active and blocked account totals.\n"
-            "• ALL USERS — View audience members grouped by Main Owner and New User."
+            "• ALL USERS — View every user registered through your audience link."
         )
         markup = stats_keyboard()
 
@@ -1235,9 +1233,8 @@ async def broadcast_start(callback: CallbackQuery, state: FSMContext):
     await state.set_state(Flow.broadcast_content)
     await callback.message.edit_text(
         "NEW BROADCAST\n\n"
-        "Send the message you want to deliver to all active workspaces' audiences.\n\n"
-        "Supported: text, photo, video, document or audio.\n"
-        "This includes the Main Owner and active New Users. Their data remains isolated.",
+        "Send the message you want to deliver to your registered audience.\n\n"
+        "Supported: text, photo, video, document or audio.",
         reply_markup=back_keyboard("owner_broadcast")
     )
     await callback.answer()
@@ -1300,7 +1297,7 @@ async def broadcast_links_receive(message: Message, state: FSMContext):
     await state.set_state(Flow.broadcast_confirm)
     await message.answer(
         "BROADCAST PREVIEW\n\n"
-        "Confirm to send this message once to each audience member across all active workspaces.",
+        "Confirm to send this message once to each registered audience member.",
         reply_markup=broadcast_confirm_keyboard()
     )
 
@@ -1367,8 +1364,8 @@ async def broadcast_confirm(callback: CallbackQuery, state: FSMContext):
     await state.clear()
     await callback.message.edit_text(
         "BROADCAST COMPLETED\n\n"
-        "Scope: Main Owner + all active New Users\n"
-        f"Unique audience members: {len(user_ids)}\nDelivered: {success}\nFailed: {failed}",
+        "Scope: Your audience only\n"
+        f"Audience members: {len(user_ids)}\nDelivered: {success}\nFailed: {failed}",
         reply_markup=owner_main_keyboard()
     )
 
@@ -1404,7 +1401,6 @@ async def run_http():
 
 
 # Register the isolated owner-access and feature modules.
-dp.include_router(access_router(bot, OWNER_ID))
 dp.include_router(feature_router(bot, OWNER_ID))
 dp.include_router(request_approval_router(bot, OWNER_ID))
 dp.include_router(hourly_post_router(bot, OWNER_ID))
@@ -1415,24 +1411,13 @@ async def main():
     await db.init_db()
     await db.init_access_tables()
     await db.ensure_owner_share_token(OWNER_ID, secrets.token_urlsafe(12))
-    all_admin_ids = await db.get_all_admin_ids()
-    active_admin_ids = await db.get_active_admin_ids()
-    for admin_id in all_admin_ids:
-        await db.ensure_tenant_schema(admin_id, admin_id, bot)
-    for admin_id in active_admin_ids:
-        await db.ensure_owner_share_token(admin_id, __import__("secrets").token_urlsafe(12))
+    # Personal mode: disable every former New User account and its audience link.
+    # Existing tenant schemas and records are retained, not deleted.
+    await db.deactivate_all_admin_access(OWNER_ID)
     await init_link_rotate_tables()
-    # Backfill channel/invite ownership before processing updates. Any duplicate
-    # assignment across workspaces stops startup rather than risking data leakage.
+    # Backfill only the Main Owner's channel and invite routes.
     await db.rebuild_owner_routes(OWNER_ID, None)
-    for admin_id in active_admin_ids:
-        await db.rebuild_owner_routes(admin_id, admin_id)
-    # Revoke old member_limit=1 links from earlier versions before enabling
-    # the new Main Channel Join Request workflow.
     await revoke_saved_main_invites(strict=True, legacy_only=True)
-    for admin_id in active_admin_ids:
-        async with db.tenant_context(admin_id, admin_id, bot):
-            await revoke_saved_main_invites(strict=True, legacy_only=True)
 
     runner = await run_http()
     hourly_task = asyncio.create_task(hourly_post_worker(bot))

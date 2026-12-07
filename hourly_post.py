@@ -22,6 +22,7 @@ class HourlyFlow(StatesGroup):
     interval_value = State()
     schedule_value = State()
     link_buttons = State()
+    confirm_save = State()
 
 
 def kb(rows):
@@ -53,9 +54,7 @@ def hourly_post_router(bot: Bot, owner_id: int) -> Router:
     router = Router(name="gard-hourly-post-v2")
 
     def is_owner(user_id):
-        if db.current_tenant_id() is None:
-            return int(user_id) == int(owner_id)
-        return int(user_id) == int(db.current_owner_id() or -1) and db.is_feature_published('hourly_post')
+        return int(user_id) == int(owner_id) and db.current_tenant_id() is None
 
     async def show_home(target):
         await target.edit_text(
@@ -64,22 +63,38 @@ def hourly_post_router(bot: Bot, owner_id: int) -> Router:
             "• INTERVAL — Repeat a post at a fixed interval, such as 15m or 2h.\n"
             "• SCHEDULE — Publish a post once at a date and time you choose.\n\n"
             "Each service has its own channel list and saved posts.\n"
-            "Use that service's ON/OFF control to pause or resume publishing. Saved posts are never deleted when a service is turned OFF.",
+            "Use that service's ON/OFF control to pause or resume publishing. Saved posts are never deleted when a service is turned OFF.\n"
+            "NOTIFY — Choose whether published posts send a Telegram notification or publish silently.",
             reply_markup=kb([
                 [btn("Interval", "hp:feature:interval"), btn("Schedule", "hp:feature:schedule")],
+                [btn("Notify", "hp:notify")],
                 [btn("Back", "owner_back")]
+            ])
+        )
+
+    async def show_notify(target):
+        current = "ON" if await db.get_notify_setting("hourly_post") else "OFF"
+        await target.edit_text(
+            "NOTIFY\n\n"
+            f"Current setting: {current}\n\n"
+            "Choose whether Telegram should send a notification when Hourly Post publishes content.\n\n"
+            "ON: Notify channel subscribers.\nOFF: Publish silently without a notification.",
+            reply_markup=kb([
+                [btn("ON", "hp:notify:set:on"), btn("OFF", "hp:notify:set:off")],
+                [btn("Back", "hp:home")]
             ])
         )
 
     async def show_feature(target, feature):
         state = await db.get_hourly_feature_state(feature)
         status = "ON" if state["enabled"] else "OFF"
+        notify = "ON" if await db.get_notify_setting("hourly_post") else "OFF"
         await target.edit_text(
             f"{FEATURES[feature]}\n\n"
             "• CHANNEL — Add, view or remove destinations for this service. The other service has its own list.\n\n"
             "• UPLOAD POST — Add content, choose the timing, and configure optional URL buttons.\n\n"
             "• SERVICE ON/OFF — Pause or resume automatic publishing for this service. Saved posts are kept when it is OFF.\n\n"
-            f"Current service status: {status}",
+            f"Current service status: {status}\nNotify: {notify}",
             reply_markup=kb([
                 [btn("Channel", f"hp:channels:{feature}")],
                 [btn("Upload Post", f"hp:upload:{feature}")],
@@ -176,6 +191,24 @@ def hourly_post_router(bot: Bot, owner_id: int) -> Router:
         await state.clear()
         await show_home(call.message)
         await call.answer()
+
+    @router.callback_query(F.data == "hp:notify")
+    async def notify_menu(call: CallbackQuery):
+        if not is_owner(call.from_user.id):
+            return await call.answer("Access denied", show_alert=True)
+        await show_notify(call.message)
+        await call.answer()
+
+    @router.callback_query(F.data.startswith("hp:notify:set:"))
+    async def notify_set(call: CallbackQuery):
+        if not is_owner(call.from_user.id):
+            return await call.answer("Access denied", show_alert=True)
+        value = call.data.rsplit(":", 1)[1]
+        if value not in ("on", "off"):
+            return await call.answer("Invalid notification setting.", show_alert=True)
+        await db.set_notify_setting("hourly_post", value == "on")
+        await show_notify(call.message)
+        await call.answer(f"Notify {value.upper()}")
 
     @router.callback_query(F.data.startswith("hp:feature:"))
     async def feature(call: CallbackQuery, state: FSMContext):
@@ -371,7 +404,7 @@ def hourly_post_router(bot: Bot, owner_id: int) -> Router:
             )
             await state.set_state(next_state)
             try:
-                await message.db.current_bot(bot).edit_message_text(
+                await db.current_bot(bot).edit_message_text(
                     f"CONTENT RECEIVED\n\n{len(ids)} message(s).\n\n{prompt}",
                     chat_id=data["hourly_source"],
                     message_id=data["status_message_id"],
@@ -388,7 +421,7 @@ def hourly_post_router(bot: Bot, owner_id: int) -> Router:
         ids.append(message.message_id)
         await state.update_data(hourly_ids=ids)
         try:
-            await message.db.current_bot(bot).edit_message_text(
+            await db.current_bot(bot).edit_message_text(
                 f"CONTENT RECEIVED\n\n{len(ids)}/20 messages added.\nSend more content or DONE.",
                 chat_id=data["hourly_source"],
                 message_id=data["status_message_id"]
@@ -404,7 +437,7 @@ def hourly_post_router(bot: Bot, owner_id: int) -> Router:
             "Button text | https://example.com\n\n"
             "You can add up to 8 HTTPS buttons. Send SKIP or press Skip links if no buttons are needed."
         )
-        await message.db.current_bot(bot).edit_message_text(
+        await db.current_bot(bot).edit_message_text(
             prompt,
             chat_id=data["hourly_source"],
             message_id=data["status_message_id"],
@@ -442,27 +475,62 @@ def hourly_post_router(bot: Bot, owner_id: int) -> Router:
         feature_name = data["hourly_feature"]
         interval_minutes = data.get("hourly_interval_minutes") if feature_name == "interval" else None
         scheduled_at = datetime.fromisoformat(data["hourly_scheduled_at"]) if feature_name == "schedule" else None
+        await state.update_data(hourly_links=links)
+        await state.set_state(HourlyFlow.confirm_save)
+        timing = f"Every {format_interval(interval_minutes)}" if interval_minutes else scheduled_at.astimezone(IST).strftime("%d %b %Y, %I:%M %p IST")
+        notify = "ON" if await db.get_notify_setting("hourly_post") else "OFF"
+        await db.current_bot(bot).edit_message_text(
+            "REVIEW POST BEFORE SAVING\n\n"
+            f"Feature: {FEATURES[feature_name]}\n"
+            f"Destination: {data['hourly_channel_id']}\n"
+            f"Content items: {len(data['hourly_ids'])}\n"
+            f"Timing: {timing}\nNotify: {notify}\n\n"
+            "Confirm Save to add this post. It will publish only when the service is ON and the due time arrives.",
+            chat_id=data["hourly_source"],
+            message_id=data["status_message_id"],
+            reply_markup=kb([[btn("Confirm Save", "hp:save_confirm"), btn("Cancel", "hp:save_cancel")]])
+        )
+
+    @router.callback_query(F.data == "hp:save_confirm")
+    async def save_confirm(call: CallbackQuery, state: FSMContext):
+        if not is_owner(call.from_user.id):
+            return await call.answer("Access denied", show_alert=True)
+        if await state.get_state() != HourlyFlow.confirm_save.state:
+            return await call.answer("This confirmation has expired. Start the upload again.", show_alert=True)
+        data = await state.get_data()
+        feature_name = data.get("hourly_feature")
+        if feature_name not in FEATURES or not data.get("hourly_ids"):
+            await state.clear()
+            return await call.answer("Upload data is incomplete. Start again.", show_alert=True)
+        interval_minutes = data.get("hourly_interval_minutes") if feature_name == "interval" else None
+        scheduled_at = datetime.fromisoformat(data["hourly_scheduled_at"]) if feature_name == "schedule" else None
         post_id = await db.create_hourly_post(
-            feature_name,
-            data["hourly_channel_id"],
-            data["hourly_source"],
-            data["hourly_ids"],
-            links,
-            interval_minutes=interval_minutes,
-            scheduled_at=scheduled_at
+            feature_name, data["hourly_channel_id"], data["hourly_source"],
+            data["hourly_ids"], data.get("hourly_links") or [],
+            interval_minutes=interval_minutes, scheduled_at=scheduled_at
         )
         await state.clear()
         timing = f"Every {format_interval(interval_minutes)}" if interval_minutes else scheduled_at.astimezone(IST).strftime("%d %b %Y, %I:%M %p IST")
-        await message.db.current_bot(bot).edit_message_text(
-            f"POST SAVED\n\nPost ID: #{post_id}\n"
-            f"Feature: {FEATURES[feature_name]}\n"
-            f"Content items: {len(data['hourly_ids'])}\n"
-            f"Timing: {timing}\n\n"
-            "The post is saved. It will publish when this feature's service is ON.",
-            chat_id=data["hourly_source"],
-            message_id=data["status_message_id"],
+        await call.message.edit_text(
+            f"POST SAVED\n\nPost ID: #{post_id}\nFeature: {FEATURES[feature_name]}\n"
+            f"Content items: {len(data['hourly_ids'])}\nTiming: {timing}\n\n"
+            "The post is saved. It will publish when the service is ON and the due time arrives.",
             reply_markup=kb([[btn("Back to Feature", f"hp:feature:{feature_name}")]])
         )
+        await call.answer("Review your post and confirm to save.")
+
+    @router.callback_query(F.data == "hp:save_cancel")
+    async def save_cancel(call: CallbackQuery, state: FSMContext):
+        if not is_owner(call.from_user.id):
+            return await call.answer("Access denied", show_alert=True)
+        data = await state.get_data()
+        feature_name = data.get("hourly_feature")
+        await state.clear()
+        if feature_name in FEATURES:
+            await show_feature(call.message, feature_name)
+        else:
+            await show_home(call.message)
+        await call.answer("Upload cancelled.")
 
     @router.callback_query(F.data.startswith("hp:links_skip:"))
     async def links_skip(call: CallbackQuery, state: FSMContext):
@@ -533,49 +601,59 @@ def hourly_post_router(bot: Bot, owner_id: int) -> Router:
 
 
 async def hourly_post_worker(bot: Bot):
-    """Process each owner's isolated Hourly Post schema independently."""
+    """Process scheduled and interval posts for the personal Main Owner only."""
     while True:
         try:
             main_owner_id = db.current_data_owner_id()
-            owners = [(None, main_owner_id)]
-            owners.extend((user_id, user_id) for user_id in await db.get_active_admin_ids())
-            for tenant_id, owner_id in owners:
-                feature_token = db.set_published_features(
-                    ("strict_entry", "link_rotate", "hourly_post", "request_approval")
-                    if tenant_id is not None else ()
-                )
-                try:
-                    async with db.tenant_context(tenant_id, owner_id, bot):
-                        due_posts = await db.get_due_hourly_posts()
-                        for post in due_posts:
-                            post_id = post["post_id"]
-                            try:
-                                links = post.get("link_buttons") or []
-                                markup = None
-                                if links:
-                                    rows = [[InlineKeyboardButton(text=x["text"], url=x["url"])] for x in links]
-                                    markup = InlineKeyboardMarkup(inline_keyboard=rows)
-                                message_ids = post.get("message_ids") or []
-                                if not message_ids:
-                                    await db.finish_hourly_post(post_id, None)
-                                    continue
-                                for index, message_id in enumerate(message_ids):
-                                    await db.current_bot(bot).copy_message(
-                                        int(post["channel_id"]),
-                                        int(post["source_chat"]),
-                                        int(message_id),
-                                        reply_markup=markup if index == len(message_ids) - 1 else None
-                                    )
-                                if post["feature"] == "interval":
-                                    next_run = datetime.now(IST) + timedelta(minutes=int(post["interval_minutes"]))
-                                    await db.finish_hourly_post(post_id, next_run)
-                                else:
-                                    await db.finish_hourly_post(post_id, None)
-                            except Exception:
-                                log.exception("Hourly Post delivery failed for owner %s, post %s", owner_id, post_id)
-                                await db.finish_hourly_post(post_id, datetime.now(IST) + timedelta(minutes=1))
-                finally:
-                    db.reset_published_features(feature_token)
+            if main_owner_id is None:
+                await asyncio.sleep(1)
+                continue
+
+            async with db.tenant_context(None, main_owner_id, bot):
+                due_posts = await db.get_due_hourly_posts()
+                notify = await db.get_notify_setting("hourly_post")
+
+                for post in due_posts:
+                    post_id = post["post_id"]
+                    try:
+                        links = post.get("link_buttons") or []
+                        markup = None
+                        if links:
+                            rows = [
+                                [InlineKeyboardButton(text=x["text"], url=x["url"])]
+                                for x in links
+                            ]
+                            markup = InlineKeyboardMarkup(inline_keyboard=rows)
+
+                        message_ids = post.get("message_ids") or []
+                        if not message_ids:
+                            await db.finish_hourly_post(post_id, None)
+                            continue
+
+                        for index, message_id in enumerate(message_ids):
+                            await db.current_bot(bot).copy_message(
+                                int(post["channel_id"]),
+                                int(post["source_chat"]),
+                                int(message_id),
+                                reply_markup=markup if index == len(message_ids) - 1 else None,
+                                disable_notification=not notify,
+                            )
+
+                        if post["feature"] == "interval":
+                            next_run = datetime.now(IST) + timedelta(
+                                minutes=int(post["interval_minutes"])
+                            )
+                            await db.finish_hourly_post(post_id, next_run)
+                        else:
+                            await db.finish_hourly_post(post_id, None)
+                    except Exception:
+                        log.exception(
+                            "Hourly Post delivery failed for owner %s, post %s",
+                            main_owner_id, post_id
+                        )
+                        await db.finish_hourly_post(
+                            post_id, datetime.now(IST) + timedelta(minutes=1)
+                        )
         except asyncio.CancelledError:
             raise
         except Exception:

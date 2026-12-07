@@ -32,9 +32,7 @@ def feature_router(bot: Bot, owner_id: int) -> Router:
     router = Router(name="gard-management")
 
     def owner(user_id):
-        if db.current_tenant_id() is None:
-            return int(user_id) == int(owner_id)
-        return int(user_id) == int(db.current_owner_id() or -1) and db.is_feature_published('statistics')
+        return int(user_id) == int(owner_id) and db.current_tenant_id() is None
 
     def button(text, data):
         return InlineKeyboardButton(text=text, callback_data=data)
@@ -95,13 +93,12 @@ def feature_router(bot: Bot, owner_id: int) -> Router:
         start = (page - 1) * page_size
         selected = users[start:start + page_size]
         text = (
-            "ALL USERS — ALL WORKSPACES\n\n"
+            "ALL USERS — YOUR AUDIENCE\n\n"
             f"Total audience members: {len(users)}\n"
             f"Page: {page} / {pages}\n\n"
         )
         rows = []
         for item in selected:
-            owner_label = "Main Owner" if item["owner_id"] == owner_id else f"New User {item['owner_id']}"
             name = item["first_name"] or "No name"
             username = f"@{item['username']}" if item["username"] else "No username"
             status = "Blocked" if item["is_blocked"] else "Active"
@@ -109,10 +106,9 @@ def feature_router(bot: Bot, owner_id: int) -> Router:
             text += (
                 f"{name} | {username}\n"
                 f"User ID: {item['user_id']}\n"
-                f"Workspace: {owner_label}\n"
                 f"Status: {status} · {activity}\n\n"
             )
-            rows.append([button(f"{item['user_id']} · {owner_label}", f"stats_all_profile:{item['owner_id']}:{item['user_id']}")])
+            rows.append([button(f"{item['user_id']}", f"stats_all_profile:{owner_id}:{item['user_id']}")])
         if not selected:
             text += "No audience members have started the bot yet."
         nav = []
@@ -160,17 +156,17 @@ def feature_router(bot: Bot, owner_id: int) -> Router:
             user_id = int(user_raw)
         except ValueError:
             return await call.answer("Invalid user.", show_alert=True)
-        user = await db.get_audience_user_for_owner(workspace_owner, user_id)
+        if workspace_owner != owner_id:
+            return await call.answer("This audience is not part of your personal workspace.", show_alert=True)
+        user = await db.get_user(user_id)
         if not user:
-            return await call.answer("User not found in that workspace.", show_alert=True)
+            return await call.answer("User not found in your audience.", show_alert=True)
         username = f"@{user['username']}" if user["username"] else "Not set"
-        workspace = "Main Owner" if workspace_owner == owner_id else f"New User {workspace_owner}"
         await call.message.edit_text(
             "AUDIENCE PROFILE\n\n"
             f"Telegram User ID: {user['user_id']}\n"
             f"Username: {username}\n"
             f"First Name: {user['first_name'] or 'Not set'}\n"
-            f"Workspace: {workspace}\n"
             f"Registration Date: {fmt_date(user['joined_at'])}\n"
             f"Account Status: {'Blocked' if user['is_blocked'] else 'Active'}\n"
             f"Bot Status: {'Started' if user.get('started_bot') else 'Join request only'}",
