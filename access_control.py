@@ -1,5 +1,6 @@
 import logging
 
+from aiogram import Bot
 from aiogram.types import Update, Message, CallbackQuery
 from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.fsm.storage.base import StorageKey
