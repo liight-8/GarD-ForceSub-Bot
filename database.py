@@ -1340,6 +1340,17 @@ async def deactivate_all_admin_access(main_owner_id):
                     DELETE FROM public.gard_audience_routes
                     WHERE owner_id <> $1
                 """, main_owner_id)
+                # These are routing indexes, not workspace data. Remove disabled
+                # tenants' indexes so their old channels cannot block this owner's setup.
+                for table in (
+                    "gard_message_routes",
+                    "gard_invite_routes",
+                    "gard_channel_routes",
+                ):
+                    await c.execute(
+                        f"DELETE FROM public.{table} WHERE owner_id <> $1",
+                        main_owner_id
+                    )
 
 
 async def is_admin_access(user_id):
