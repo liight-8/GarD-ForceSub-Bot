@@ -228,7 +228,7 @@ async def render_user_post(user_id):
     if all_force_done:
         # Advance this same saved message to the unlocked stage.
         # Do not repeat Force-channel status rows or DONE buttons on this stage.
-        text = "✅Access Unlocked!\nYou can now join our channel below."
+        text = "ACCESS UNLOCKED\n\nYou can now join the Target Channel below."
     else:
         text_parts = []
         if instructions:
