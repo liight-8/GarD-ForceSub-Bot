@@ -40,7 +40,7 @@ def btn(text, data):
 
 
 def link_rotate_home_keyboard():
-    # Keep this layout intentionally minimal: Channel | Upload Post, then Back.
+    # Keep the controls simple: Channel, Upload Post, Notify, then Back.
     return kb([
         [btn("Channel", "lr:channels"), btn("Upload Post", "lr:upload")],
         [btn("Notify", "lr:notify")],
