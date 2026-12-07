@@ -417,7 +417,7 @@ def hourly_post_router(bot: Bot, owner_id: int) -> Router:
         ids.append(message.message_id)
         await state.update_data(hourly_ids=ids)
         try:
-            await message.db.current_bot(bot).edit_message_text(
+            await db.current_bot(bot).edit_message_text(
                 f"CONTENT RECEIVED\n\n{len(ids)}/20 messages added.\nSend more content or DONE.",
                 chat_id=data["hourly_source"],
                 message_id=data["status_message_id"]
@@ -433,7 +433,7 @@ def hourly_post_router(bot: Bot, owner_id: int) -> Router:
             "Button text | https://example.com\n\n"
             "You can add up to 8 HTTPS buttons. Send SKIP or press Skip links if no buttons are needed."
         )
-        await message.db.current_bot(bot).edit_message_text(
+        await db.current_bot(bot).edit_message_text(
             prompt,
             chat_id=data["hourly_source"],
             message_id=data["status_message_id"],
@@ -513,7 +513,7 @@ def hourly_post_router(bot: Bot, owner_id: int) -> Router:
             "The post is saved. It will publish when the service is ON and the due time arrives.",
             reply_markup=kb([[btn("Back to Feature", f"hp:feature:{feature_name}")]])
         )
-        await call.answer("Post saved.")
+        await call.answer("Review your post and confirm to save.")
 
     @router.callback_query(F.data == "hp:save_cancel")
     async def save_cancel(call: CallbackQuery, state: FSMContext):
@@ -597,44 +597,59 @@ def hourly_post_router(bot: Bot, owner_id: int) -> Router:
 
 
 async def hourly_post_worker(bot: Bot):
-    """Process each owner's isolated Hourly Post schema independently."""
+    """Process scheduled and interval posts for the personal Main Owner only."""
     while True:
         try:
             main_owner_id = db.current_data_owner_id()
             if main_owner_id is None:
                 await asyncio.sleep(1)
                 continue
+
             async with db.tenant_context(None, main_owner_id, bot):
                 due_posts = await db.get_due_hourly_posts()
                 notify = await db.get_notify_setting("hourly_post")
+
                 for post in due_posts:
-                            post_id = post["post_id"]
-                            try:
-                                links = post.get("link_buttons") or []
-                                markup = None
-                                if links:
-                                    rows = [[InlineKeyboardButton(text=x["text"], url=x["url"])] for x in links]
-                                    markup = InlineKeyboardMarkup(inline_keyboard=rows)
-                                message_ids = post.get("message_ids") or []
-                                if not message_ids:
-                                    await db.finish_hourly_post(post_id, None)
-                                    continue
-                                for index, message_id in enumerate(message_ids):
-                                    await db.current_bot(bot).copy_message(
-                                        int(post["channel_id"]),
-                                        int(post["source_chat"]),
-                                        int(message_id),
-                                        reply_markup=markup if index == len(message_ids) - 1 else None,
-                                        disable_notification=not notify
-                                    )
-                                if post["feature"] == "interval":
-                                    next_run = datetime.now(IST) + timedelta(minutes=int(post["interval_minutes"]))
-                                    await db.finish_hourly_post(post_id, next_run)
-                                else:
-                                    await db.finish_hourly_post(post_id, None)
-                            except Exception:
-                                log.exception("Hourly Post delivery failed for owner %s, post %s", owner_id, post_id)
-                                await db.finish_hourly_post(post_id, datetime.now(IST) + timedelta(minutes=1))
+                    post_id = post["post_id"]
+                    try:
+                        links = post.get("link_buttons") or []
+                        markup = None
+                        if links:
+                            rows = [
+                                [InlineKeyboardButton(text=x["text"], url=x["url"])]
+                                for x in links
+                            ]
+                            markup = InlineKeyboardMarkup(inline_keyboard=rows)
+
+                        message_ids = post.get("message_ids") or []
+                        if not message_ids:
+                            await db.finish_hourly_post(post_id, None)
+                            continue
+
+                        for index, message_id in enumerate(message_ids):
+                            await db.current_bot(bot).copy_message(
+                                int(post["channel_id"]),
+                                int(post["source_chat"]),
+                                int(message_id),
+                                reply_markup=markup if index == len(message_ids) - 1 else None,
+                                disable_notification=not notify,
+                            )
+
+                        if post["feature"] == "interval":
+                            next_run = datetime.now(IST) + timedelta(
+                                minutes=int(post["interval_minutes"])
+                            )
+                            await db.finish_hourly_post(post_id, next_run)
+                        else:
+                            await db.finish_hourly_post(post_id, None)
+                    except Exception:
+                        log.exception(
+                            "Hourly Post delivery failed for owner %s, post %s",
+                            main_owner_id, post_id
+                        )
+                        await db.finish_hourly_post(
+                            post_id, datetime.now(IST) + timedelta(minutes=1)
+                        )
         except asyncio.CancelledError:
             raise
         except Exception:
