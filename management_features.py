@@ -28,11 +28,14 @@ class FeatureFlow(StatesGroup):
     schedule_time = State()
 
 
-def feature_router(bot: Bot, owner_id: int) -> Router:
+def feature_router(bot: Bot, owner_id: int, owner_ids=None) -> Router:
     router = Router(name="gard-management")
+    authorized_owner_ids = {int(owner_id)}
+    if owner_ids:
+        authorized_owner_ids.update(int(value) for value in owner_ids)
 
     def owner(user_id):
-        return int(user_id) == int(owner_id) and db.current_tenant_id() is None
+        return int(user_id) in authorized_owner_ids and db.current_tenant_id() is None
 
     def button(text, data):
         return InlineKeyboardButton(text=text, callback_data=data)
@@ -123,7 +126,7 @@ def feature_router(bot: Bot, owner_id: int) -> Router:
 
     def is_main_owner(user_id):
         return (
-            int(user_id) == int(owner_id)
+            int(user_id) in authorized_owner_ids
             and db.current_tenant_id() is None
             and db.current_owner_id() == int(owner_id)
         )
