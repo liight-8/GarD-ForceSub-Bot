@@ -297,17 +297,16 @@ async def start_handler(message: Message, state: FSMContext):
     await state.clear()
     user = message.from_user
 
-    # Owner /start must always show a fresh Owner Panel in the current chat.
-    # Do not edit an old audience-post message or append the audience URL here.
+    # Always show a fresh Owner Panel in the current chat.
+    # The audience URL is available separately through /audience.
     if user.id == OWNER_ID:
         markup = owner_main_keyboard()
         greeting = "Hello Sir, it’s a pleasure to connect with you.✨"
         await message.answer(greeting, reply_markup=markup)
         return
 
-    # Personal single-owner mode: a normal /start should open this owner's
-    # audience experience even when the user has not received a deep link.
-    # Persist the route so subsequent callbacks and messages resolve correctly.
+    # Personal single-owner mode: normal /start opens the audience experience
+    # even if the user has not received a deep link yet.
     if db.current_owner_id() is None:
         try:
             await db.set_audience_route(user.id, OWNER_ID)
