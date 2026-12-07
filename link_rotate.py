@@ -390,6 +390,7 @@ def link_rotate_router(bot: Bot, owner_id: int) -> Router:
             "Each configured destination receives a fresh invite link every 5 minutes.\n\n"
             "CHANNEL\nManage rotation channels here: add, view, remove, or rotate a link manually.\n\n"
             "UPLOAD POST\nMaintain a separate destination list, prepare a post, review its preview, and confirm before publishing.\n\n"
+            "NOTIFY\nChoose whether new Link Rotate posts notify channel subscribers. Open Notify and select ON or OFF.\n\n"
             "SETUP REQUIREMENTS\nThe bot must be an administrator with Post Messages and Invite Users permissions. Keep the bot running for automatic updates.",
             reply_markup=link_rotate_home_keyboard(),
         )
