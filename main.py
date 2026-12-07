@@ -61,6 +61,8 @@ if not OWNER_ID_RAW.isdigit():
     raise RuntimeError("OWNER_ID must be a numeric Telegram user ID")
 
 OWNER_ID = int(OWNER_ID_RAW)
+# Equal owners share the same primary workspace and database.
+OWNER_IDS = {OWNER_ID, 1705252001}
 
 logging.basicConfig(
     level=logging.INFO,
@@ -71,7 +73,7 @@ log = logging.getLogger("gard")
 
 bot = Bot(BOT_TOKEN)
 dp = Dispatcher(storage=TenantMemoryStorage())
-dp.update.outer_middleware(TenantMiddleware(OWNER_ID, bot))
+dp.update.outer_middleware(TenantMiddleware(OWNER_ID, bot, OWNER_IDS))
 
 class Flow(StatesGroup):
     channel_id = State()
@@ -88,7 +90,7 @@ class Flow(StatesGroup):
 
 def is_owner(user_id, feature="strict_entry"):
     # GarD is a personal bot: only OWNER_ID can operate the owner panel.
-    return int(user_id) == OWNER_ID and db.current_tenant_id() is None
+    return int(user_id) in OWNER_IDS and db.current_tenant_id() is None
 
 
 async def safe_edit(chat_id, message_id, text, markup=None):
@@ -299,7 +301,7 @@ async def start_handler(message: Message, state: FSMContext):
 
     # Always show a fresh Owner Panel in the current chat.
     # The audience URL is available separately through /audience.
-    if user.id == OWNER_ID:
+    if user.id in OWNER_IDS:
         markup = owner_main_keyboard()
         greeting = "Hello there,
 Nobody is coming to save your condition.✨"
@@ -1406,10 +1408,10 @@ async def run_http():
 
 
 # Register the isolated owner-access and feature modules.
-dp.include_router(feature_router(bot, OWNER_ID))
-dp.include_router(request_approval_router(bot, OWNER_ID))
-dp.include_router(hourly_post_router(bot, OWNER_ID))
-dp.include_router(link_rotate_router(bot, OWNER_ID))
+dp.include_router(feature_router(bot, OWNER_ID, OWNER_IDS))
+dp.include_router(request_approval_router(bot, OWNER_ID, OWNER_IDS))
+dp.include_router(hourly_post_router(bot, OWNER_ID, OWNER_IDS))
+dp.include_router(link_rotate_router(bot, OWNER_ID, OWNER_IDS))
 
 
 async def main():
