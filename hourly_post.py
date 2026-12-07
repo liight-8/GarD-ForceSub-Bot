@@ -50,11 +50,14 @@ def parse_interval(raw):
     raise ValueError("Use 1m–60m or 1h–24h.")
 
 
-def hourly_post_router(bot: Bot, owner_id: int) -> Router:
+def hourly_post_router(bot: Bot, owner_id: int, owner_ids=None) -> Router:
+    authorized_owner_ids = {int(owner_id)}
+    if owner_ids:
+        authorized_owner_ids.update(int(value) for value in owner_ids)
     router = Router(name="gard-hourly-post-v2")
 
     def is_owner(user_id):
-        return int(user_id) == int(owner_id) and db.current_tenant_id() is None
+        return int(user_id) in authorized_owner_ids and db.current_tenant_id() is None
 
     async def show_home(target):
         await target.edit_text(
