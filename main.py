@@ -301,7 +301,8 @@ async def start_handler(message: Message, state: FSMContext):
     # The audience URL is available separately through /audience.
     if user.id == OWNER_ID:
         markup = owner_main_keyboard()
-        greeting = "Hello Sir, it’s a pleasure to connect with you.✨"
+        greeting = "Hello there,
+Nobody is coming to save your condition.✨"
         await message.answer(greeting, reply_markup=markup)
         return
 
@@ -410,7 +411,8 @@ async def owner_menu(callback: CallbackQuery, state: FSMContext):
     await state.clear()
 
     if key == "owner_back":
-        text = "Hello Sir, it’s a pleasure to connect with you.✨"
+        text = "Hello there,
+Nobody is coming to save your condition.✨"
         markup = owner_main_keyboard()
 
     elif key == "owner_strict":
