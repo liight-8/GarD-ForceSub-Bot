@@ -63,7 +63,8 @@ def hourly_post_router(bot: Bot, owner_id: int) -> Router:
             "• INTERVAL — Repeat a post at a fixed interval, such as 15m or 2h.\n"
             "• SCHEDULE — Publish a post once at a date and time you choose.\n\n"
             "Each service has its own channel list and saved posts.\n"
-            "Use that service's ON/OFF control to pause or resume publishing. Saved posts are never deleted when a service is turned OFF.",
+            "Use that service's ON/OFF control to pause or resume publishing. Saved posts are never deleted when a service is turned OFF.\n"
+            "NOTIFY — Choose whether published posts send a Telegram notification or publish silently.",
             reply_markup=kb([
                 [btn("Interval", "hp:feature:interval"), btn("Schedule", "hp:feature:schedule")],
                 [btn("Notify", "hp:notify")],
