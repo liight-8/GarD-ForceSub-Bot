@@ -233,9 +233,17 @@ async def render_user_post(user_id):
         text_parts = []
         if instructions:
             text_parts.append(instructions)
+        text_parts.append(
+            "HOW TO COMPLETE\n"
+            "1. Tap each JOIN button below.\n"
+            "2. Join the channel or submit its Join Request.\n"
+            "3. Wait until the status changes to Done.\n"
+            "4. When every requirement is complete, the Target Channel button will appear.\n\n"
+            "If your status does not refresh, send /start again."
+        )
         if status_lines:
             text_parts.append("\n".join(status_lines))
-        text = "\n\n".join(text_parts) if text_parts else " "
+        text = "\n\n".join(text_parts)
 
     # If the user is already in the Main Channel, show the configured ending text.
     if all_force_done and main_channel_id:
@@ -491,8 +499,15 @@ async def owner_menu(callback: CallbackQuery, state: FSMContext):
         markup = link_rotate_home_keyboard()
 
     elif key == "owner_hourly_post":
-        text = "This feature is coming soon."
-        markup = back_keyboard("owner_back")
+        text = (
+            "HOURLY POST\n\n"
+            "Publish saved content automatically at a fixed interval or at a selected future date and time.\n\n"
+            "Open Hourly Post to manage destinations, upload content, choose timing and set Notify ON or OFF."
+        )
+        markup = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="Open Hourly Post", callback_data="hp:home")],
+            [InlineKeyboardButton(text="Back", callback_data="owner_back")]
+        ])
 
     elif key == "owner_broadcast":
         text = (
@@ -514,7 +529,7 @@ async def owner_menu(callback: CallbackQuery, state: FSMContext):
 
     elif key == "owner_stats":
         text = (
-            "USER MANAGEMENT\n\n"
+            "STATISTICS\n\n"
             "Review your registered audience and monitor growth.\n\n"
             "FEATURES\n\n"
             "• OVERVIEW — Total, active, blocked and recently registered users.\n"
