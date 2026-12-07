@@ -34,12 +34,15 @@ def request_approval_panel_keyboard():
     ])
 
 
-def request_approval_router(bot: Bot, owner_id: int) -> Router:
+def request_approval_router(bot: Bot, owner_id: int, owner_ids=None) -> Router:
     router = Router(name="gard-request-approval")
+    authorized_owner_ids = {int(owner_id)}
+    if owner_ids:
+        authorized_owner_ids.update(int(value) for value in owner_ids)
 
     def is_owner(user_id):
         if db.current_tenant_id() is None:
-            return int(user_id) == int(owner_id)
+            return int(user_id) in authorized_owner_ids
         return int(user_id) == int(db.current_owner_id() or -1) and db.is_feature_published('request_approval')
 
     async def show_panel(message):
