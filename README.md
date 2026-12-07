@@ -1,19 +1,18 @@
-# GarD — Telegram Force Subscribe Bot
+# GarD — Personal Telegram Force Subscribe Bot
 
-GarD is a single Telegram bot built with Python, aiogram 3 and PostgreSQL.
+GarD is a single-owner Telegram bot built with Python, aiogram 3 and PostgreSQL. Only the configured Main Owner can access the management panel. Audience members use the owner's personal start link.
 
 ## Features
 
-- Main Owner control panel
-- Four owner workspaces features: Strict Entry, Link Rotate, Hourly Post and Request Approval
-- Main Owner-only Broadcast to all active workspace audiences and Statistics
-- Main Owner can add or revoke New User access using Telegram User IDs
-- Each New User receives a unique audience deep link
-- Separate PostgreSQL schema for Main Owner and every authorized New User
-- Separate channels, instructions, requests, audience, message state, Link Rotate and Hourly Post data
-- All Users statistics grouped by workspace for the Main Owner
-- Automatic invite-link routing for join requests and membership updates
-- HTTP health endpoint for Render
+- Strict Entry: Backup Channels, Target Channel, custom Intro/Outro and manual request decline
+- Link Rotate: automatic invite-link rotation, post publishing and a Notify ON/OFF setting
+- Hourly Post: interval publishing, one-time scheduling and a Notify ON/OFF setting
+- Request Approval: automatic approval for requests received through configured invite links
+- Main Owner-only Broadcast and Statistics
+- Audience list and profile details inside Statistics
+- Confirmation before important actions such as channel removal, post publishing, scheduled post saving, broadcast sending and request decline
+- English setup guides and audience instructions
+- PostgreSQL storage and an HTTP health endpoint for Render
 
 ## Requirements
 
@@ -32,17 +31,24 @@ Configure these variables in Render:
 
 Never upload real credentials or database passwords to GitHub.
 
-## How New User access works
+## Owner and audience access
 
-1. The Main Owner opens New User and enters a numeric Telegram User ID.
-2. GarD creates or reuses that user's isolated workspace and grants access.
-3. GarD generates a unique audience link for that user.
-4. The New User shares only their own link with their audience.
-5. Audience members are routed to that workspace when they open the link.
+1. The Main Owner opens GarD and receives the owner control panel.
+2. The Main Owner's personal audience link is shown in the owner chat.
+3. Share that link with the intended audience.
+4. Audience members who start GarD through that link are stored in the Main Owner's audience records.
+5. No other Telegram user can open the owner panel.
 
-New Users can use the four feature workflows but cannot access Broadcast, Statistics or New User management. The Main Owner's workspace remains separate. The Main Owner can inspect the combined All Users audience list from Statistics.
+Legacy New User access and share links are disabled at startup. Their old PostgreSQL schemas and records are retained as archived data; they are not included in the Main Owner's Statistics or Broadcast audience.
 
-A Telegram channel can be assigned to only one GarD workspace at a time. This is necessary because Telegram membership updates identify the channel, not the workspace; rejecting duplicate assignments prevents ambiguous routing and cross-workspace data leakage.
+## Notify controls
+
+Notify appears only inside Hourly Post and Link Rotate.
+
+- ON: Telegram sends a normal notification when the post is published.
+- OFF: Telegram publishes silently without notifying subscribers.
+
+The setting is saved in PostgreSQL and applies to future posts published by that feature.
 
 ## Deploy on Render
 
@@ -54,21 +60,17 @@ A Telegram channel can be assigned to only one GarD workspace at a time. This is
 
 ## Telegram setup
 
-1. Add GarD as an administrator to each channel managed by a workspace.
-2. Grant only the permissions required by the selected feature.
+1. Add GarD as an administrator in every channel it manages.
+2. Grant the permissions required by the feature:
+   - Strict Entry and Request Approval: Invite Users.
+   - Link Rotate: Invite Users and Post Messages.
+   - Hourly Post: Post Messages.
 3. Configure Backup Channels and the Target Channel under Strict Entry.
-4. Configure Request Approval channels separately if you want their join requests auto-approved.
-5. Configure Link Rotate and Hourly Post independently in each workspace.
-6. The Main Owner uses Broadcast only for the Main Owner audience.
+4. Configure Request Approval channels separately if you want their join requests approved automatically.
+5. Add destinations and prepare posts in Link Rotate and Hourly Post.
+6. Open Notify in either feature and choose ON or OFF.
 
-## Database and isolation
+## Database and safety
 
-GarD uses PostgreSQL through asyncpg. Tables are initialized automatically. Each authorized New User has a separate schema; the Main Owner's existing public schema remains the Main Owner workspace. Shared routing tables store only the owner mapping needed to direct audience links, channel events and old verification-message callbacks.
+GarD uses PostgreSQL through asyncpg. Tables are initialized automatically. The Main Owner's existing public schema remains the active workspace. Legacy tenant schemas are not deleted; only their access tokens and routing indexes are disabled. Statistics and Broadcast query only the Main Owner's audience.
 
-The startup migration backfills channel and invite routing from existing settings. If the same Telegram channel or invite link is configured by different owners, startup stops rather than guessing which workspace owns the event. Existing workspace records are not cleared.
-
-## Security
-
-- Never share `BOT_TOKEN`.
-- Never commit database passwords.
-- Keep the GitHub repository private.
