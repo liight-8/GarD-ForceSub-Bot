@@ -341,7 +341,7 @@ async def audience_link_handler(message: Message):
 
     me = await bot.get_me()
     await message.answer(
-        f"Your audience link:\\nhttps://t.me/{me.username}?start={token}\\n\\n"
+        f"Your audience link:\nhttps://t.me/{me.username}?start={token}\n\n"
         "Share this link with your audience. Their records will be stored in your personal GarD workspace.",
         disable_web_page_preview=True
     )
