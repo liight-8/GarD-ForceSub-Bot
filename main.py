@@ -310,8 +310,11 @@ async def render_user_post(user_id):
     else:
         # Instructions are fully owner-controlled; do not show a generic
         # HOW TO COMPLETE block when the owner has not configured one.
-        if channel_instructions:
-            parts.append(channel_instructions)
+        parts.append(channel_instructions or (
+            "JOIN CHANNELS\n"
+            "Use the buttons below to join or submit a Join Request for every channel.\n"
+            "Your status updates automatically after Telegram confirms your membership."
+        ))
         parts.extend(target_lines)
         ready_targets = []
         for channel in target_pending:
