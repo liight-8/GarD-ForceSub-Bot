@@ -41,8 +41,8 @@ def force_sub_keyboard():
 
 def main_channel_keyboard():
     return kb([
-        [b("Set Main", "main_channel_set"), b("Remove Main", "main_channel_remove")],
-        [b("View Main", "main_channel_view")],
+        [b("Add Channel", "target_add"), b("Remove Channel", "target_remove")],
+        [b("View Channels", "target_view")],
         [b("Back", "owner_strict")],
     ])
 
