@@ -8,7 +8,7 @@ from contextlib import suppress
 from dotenv import load_dotenv
 from aiohttp import web
 
-from aiogram import Bot, Dispatcher, F
+from aiogram import Bot, Dispatcher, F, Router
 from aiogram.filters import Command, CommandStart, Filter
 from aiogram.types import (
     Message, CallbackQuery, ChatJoinRequest,
@@ -23,7 +23,7 @@ from access_control import TenantMiddleware, TenantMemoryStorage
 
 from management_features import feature_router, scheduled_broadcast_worker, persistent_broadcast_worker
 from owner_config import SECOND_PERSONAL_OWNER_ID, parse_owner_ids
-from request_approval import request_approval_router, process_request_approval_join
+from request_approval import request_approval_router, process_request_approval_join, request_approval_panel_keyboard
 from hourly_post import hourly_post_router, hourly_post_worker
 from link_rotate import (
     link_rotate_router,
@@ -39,6 +39,8 @@ from keyboards import (
     main_channel_keyboard,
     broadcast_keyboard,
     instructions_keyboard,
+    intro_options_keyboard,
+    channel_instructions_keyboard,
     ending_text_keyboard,
     user_decline_keyboard,
     decline_confirm_keyboard,
@@ -240,6 +242,7 @@ async def render_user_post(user_id):
     target_channels = await db.get_target_channels()
     received_requests = set(await db.get_user_requests(user_id))
     intro = (await db.get_instructions()).strip()
+    channel_instructions = (await db.get_channel_instructions()).strip()
     outro = await db.get_ending_text()
 
     # Without any Target Channel there is no verification journey to complete.
@@ -288,16 +291,13 @@ async def render_user_post(user_id):
         return
 
     parts = []
-    if intro:
-        parts.append(intro)
-
     if backup_pending:
-        parts.append(
+        parts.append(channel_instructions or (
             "HOW TO COMPLETE\n"
             "1. Join or submit a Join Request for every Backup Channel below.\n"
             "2. Wait until each requirement shows Done.\n"
             "3. Target Channel buttons will appear after Backup requirements are complete."
-        )
+        ))
         parts.extend(backup_lines)
         backup_completed_ids = {
             item["channel_id"] for item in backup_channels
@@ -305,11 +305,11 @@ async def render_user_post(user_id):
         }
         markup = user_join_keyboard(backup_channels, backup_completed_ids)
     else:
-        parts.append(
+        parts.append(channel_instructions or (
             "HOW TO COMPLETE\n"
             "Join or submit a Join Request for every Target Channel below. "
             "The Outro will appear after all Target Channels are joined."
-        )
+        ))
         parts.extend(target_lines)
         ready_targets = []
         for channel in target_pending:
@@ -478,6 +478,8 @@ async def owner_menu(callback: CallbackQuery, state: FSMContext):
         "owner_decline": "strict_entry",
         "owner_ending_text": "strict_entry",
         "owner_instructions": "strict_entry",
+        "owner_no_channel_intro": "strict_entry",
+        "owner_channel_instructions": "strict_entry",
         "owner_link_rotate": "link_rotate",
         "owner_join_request": "request_approval",
         "owner_stats": "statistics",
@@ -546,6 +548,20 @@ async def owner_menu(callback: CallbackQuery, state: FSMContext):
         )
         markup = user_decline_keyboard()
 
+    elif key == "owner_no_channel_intro":
+        text = (
+            "NO CHANNEL INTRO\n\n"
+            "This text is shown when no Target Channel is configured. Users will see only this Intro, without channel buttons or verification status."
+        )
+        markup = instructions_keyboard()
+
+    elif key == "owner_channel_instructions":
+        text = (
+            "CHANNEL INSTRUCTIONS\n\n"
+            "This text appears above the Backup/Target Channel list and its live status whenever Target Channels are configured."
+        )
+        markup = channel_instructions_keyboard()
+
     elif key == "owner_ending_text":
         text = (
             "OUTRO\n\n"
@@ -564,11 +580,7 @@ async def owner_menu(callback: CallbackQuery, state: FSMContext):
             "4. Share that channel's Join Request invite link with users.\n\n"
             "Use View Channel to inspect a destination, Stats to review recorded joins and current membership, or Remove Channel to stop managing it here."
         )
-        markup = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="New Channel", callback_data="ra:add"), InlineKeyboardButton(text="Remove Channel", callback_data="ra:remove")],
-            [InlineKeyboardButton(text="View Channel", callback_data="ra:view"), InlineKeyboardButton(text="Stats", callback_data="ra:stats")],
-            [InlineKeyboardButton(text="Back", callback_data="owner_back")]
-        ])
+        markup = request_approval_panel_keyboard()
 
     elif key == "owner_link_rotate":
         text = (
@@ -596,11 +608,12 @@ async def owner_menu(callback: CallbackQuery, state: FSMContext):
 
     elif key == "owner_instructions":
         text = (
-            "INTRO\n\n"
-            "This message appears at the top of the user verification page on every /start, including Target-only setups.\n\n"
-            "Write clear instructions for users."
+            "INTRO SETTINGS\n\n"
+            "Choose which message to edit:\n\n"
+            "• NO CHANNEL INTRO — shown when no Target Channel is configured.\n"
+            "• CHANNEL INSTRUCTIONS — shown above channel names and live status when Target Channels are configured."
         )
-        markup = instructions_keyboard()
+        markup = intro_options_keyboard()
 
     elif key == "owner_stats":
         text = (
@@ -1445,11 +1458,11 @@ async def ending_edit(callback: CallbackQuery, state: FSMContext):
     if not is_owner(callback.from_user.id):
         return await callback.answer("Access denied", show_alert=True)
     await state.clear()
-    await state.set_state(Flow.ending_text)
+    await db.set_owner_text_input(callback.from_user.id, "strict_outro")
     await callback.message.edit_text(
         "OUTRO SETUP\n\n"
         "Send the message users should see after completing every Target Channel requirement.\n\n"
-        "The message will not be saved until you press Confirm.",
+        "A preview with Confirm and Cancel will appear before saving.",
         reply_markup=back_keyboard("owner_ending_text")
     )
     await callback.answer()
@@ -1516,11 +1529,11 @@ async def instructions_edit(callback: CallbackQuery, state: FSMContext):
         return await callback.answer("Access denied", show_alert=True)
 
     await state.clear()
-    await state.set_state(Flow.instructions)
+    await db.set_owner_text_input(callback.from_user.id, "instructions")
 
     await callback.message.edit_text(
-        "INTRO\n\n"
-        "Write the welcome message that users will receive when they start the bot or join.",
+        "NO CHANNEL INTRO\n\n"
+        "Send the message users should see when no Target Channel is configured.",
         reply_markup=back_keyboard("owner_instructions")
     )
 
@@ -1586,6 +1599,83 @@ async def instructions_view(callback: CallbackQuery):
     )
 
     await callback.answer()
+
+
+
+@dp.callback_query(F.data == "channel_instructions_edit")
+async def channel_instructions_edit(callback: CallbackQuery, state: FSMContext):
+    if not is_owner(callback.from_user.id):
+        return await callback.answer("Access denied", show_alert=True)
+    await state.clear()
+    await db.set_owner_text_input(callback.from_user.id, "channel_instructions")
+    await callback.message.edit_text(
+        "CHANNEL INSTRUCTIONS\\n\\n"
+        "Send the instructions users should see above the channel list and live status.",
+        reply_markup=back_keyboard("owner_channel_instructions")
+    )
+    await callback.answer()
+
+
+@dp.callback_query(F.data == "channel_instructions_view")
+async def channel_instructions_view(callback: CallbackQuery):
+    if not is_owner(callback.from_user.id):
+        return await callback.answer("Access denied", show_alert=True)
+    value = await db.get_channel_instructions()
+    await callback.message.edit_text(value or "No Channel Instructions saved yet.", reply_markup=channel_instructions_keyboard())
+    await callback.answer()
+
+
+@dp.callback_query(F.data.startswith("owner_text_confirm:"))
+async def owner_text_confirm(callback: CallbackQuery):
+    if not is_owner(callback.from_user.id):
+        return await callback.answer("Access denied", show_alert=True)
+    mode = callback.data.split(":", 1)[1]
+    value = await db.get_owner_text_draft(callback.from_user.id, mode)
+    if value is None or not value.strip():
+        return await callback.answer("Preview expired or text is empty. Set it again.", show_alert=True)
+    if mode == "instructions":
+        await db.save_instructions(value)
+        title, markup = "No Channel Intro", instructions_keyboard()
+    elif mode == "channel_instructions":
+        await db.save_channel_instructions(value)
+        title, markup = "Channel Instructions", channel_instructions_keyboard()
+    elif mode == "strict_outro":
+        await db.save_ending_text(value)
+        title, markup = "Strict Entry Outro", ending_text_keyboard()
+    elif mode == "request_approval_outro":
+        await db.save_request_approval_outro(value)
+        title, markup = "Request Approval Outro", request_approval_panel_keyboard()
+    else:
+        return await callback.answer("Unknown text setting.", show_alert=True)
+    await db.clear_owner_text_draft(callback.from_user.id, mode)
+    await db.clear_owner_text_input(callback.from_user.id)
+    if mode in ("instructions", "channel_instructions", "strict_outro"):
+        for audience_user_id in await db.get_all_user_post_ids():
+            try:
+                await render_user_post(audience_user_id)
+            except Exception:
+                log.exception("Could not refresh Strict Entry post for user %s", audience_user_id)
+    await callback.message.edit_text(f"{title} saved and confirmed.", reply_markup=markup)
+    await callback.answer("Saved.")
+
+
+@dp.callback_query(F.data.startswith("owner_text_cancel:"))
+async def owner_text_cancel(callback: CallbackQuery):
+    if not is_owner(callback.from_user.id):
+        return await callback.answer("Access denied", show_alert=True)
+    mode = callback.data.split(":", 1)[1]
+    await db.clear_owner_text_draft(callback.from_user.id, mode)
+    await db.clear_owner_text_input(callback.from_user.id)
+    if mode == "instructions":
+        title, markup = "No Channel Intro", instructions_keyboard()
+    elif mode == "channel_instructions":
+        title, markup = "Channel Instructions", channel_instructions_keyboard()
+    elif mode == "strict_outro":
+        title, markup = "Strict Entry Outro", ending_text_keyboard()
+    else:
+        title, markup = "Request Approval", request_approval_panel_keyboard()
+    await callback.message.edit_text(f"{title} update cancelled.", reply_markup=markup)
+    await callback.answer("Cancelled.")
 
 
 # BROADCAST
@@ -1746,11 +1836,43 @@ async def run_http():
     return runner
 
 
+
+# Durable owner text input fallback, independent of the in-memory FSM state.
+owner_text_input_router = Router(name="owner-text-input")
+
+
+@owner_text_input_router.message()
+async def receive_owner_text_input(message: Message):
+    if not message.from_user or not is_owner(message.from_user.id):
+        return
+    mode = await db.get_owner_text_input(message.from_user.id)
+    if not mode:
+        return
+    if not message.text:
+        return await message.answer("Please send text only.")
+    await db.save_owner_text_draft(message.from_user.id, mode, message.text)
+    await db.clear_owner_text_input(message.from_user.id)
+    titles = {
+        "instructions": "NO CHANNEL INTRO PREVIEW",
+        "channel_instructions": "CHANNEL INSTRUCTIONS PREVIEW",
+        "strict_outro": "STRICT ENTRY OUTRO PREVIEW",
+        "request_approval_outro": "REQUEST APPROVAL OUTRO PREVIEW",
+    }
+    await message.answer(
+        titles[mode] + "\n\n" + message.text,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="Confirm", callback_data=f"owner_text_confirm:{mode}"),
+            InlineKeyboardButton(text="Cancel", callback_data=f"owner_text_cancel:{mode}")
+        ]])
+    )
+
+
 # Register the isolated owner-access and feature modules.
 dp.include_router(feature_router(bot, OWNER_ID, OWNER_IDS))
 dp.include_router(request_approval_router(bot, OWNER_ID, OWNER_IDS))
 dp.include_router(hourly_post_router(bot, OWNER_ID, OWNER_IDS))
 dp.include_router(link_rotate_router(bot, OWNER_ID, OWNER_IDS))
+dp.include_router(owner_text_input_router)
 
 
 async def main():
