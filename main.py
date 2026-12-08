@@ -1236,7 +1236,7 @@ async def target_add(callback: CallbackQuery, state: FSMContext):
     await state.set_state(Flow.target_channel_id)
     await callback.message.edit_text(
         "ADD TARGET CHANNEL\n\n"
-        "Send the numeric Channel ID. Public and private channels are supported.\n\n"
+        "Send a numeric Channel ID for private channels, or @publicchannel for public channels.\n\n"
         "Add GarD as an administrator and grant Invite Users permission.",
         reply_markup=back_keyboard("owner_main_channel")
     )
@@ -1318,7 +1318,7 @@ async def target_edit_select(callback: CallbackQuery, state: FSMContext):
     await state.set_state(Flow.target_edit_id)
     await callback.message.edit_text(
         f"EDIT TARGET CHANNEL\n\nCurrent: {channel['channel_name']}\nID: {channel_id}\n\n"
-        "Send the new numeric Channel ID. Send the same ID to refresh its channel name.",
+        "Send a new numeric ID for private channels or @publicchannel for public channels. Send the same channel again to refresh its name.",
         reply_markup=back_keyboard("owner_main_channel")
     )
     await callback.answer()
