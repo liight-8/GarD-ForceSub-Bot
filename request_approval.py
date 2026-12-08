@@ -180,7 +180,7 @@ def request_approval_router(bot: Bot, owner_id: int, owner_ids=None) -> Router:
         except TelegramBadRequest as exc:
             error = str(exc).lower()
             if not any(term in error for term in (
-                "invite_hash_invalid", "invite link is invalid",
+                "invite_hash_invalid", "invite_hash_expired", "invite link is invalid",
                 "invite link has expired", "already revoked"
             )):
                 log.warning("Could not revoke Request Approval invite for %s: %s", channel_id, exc)
