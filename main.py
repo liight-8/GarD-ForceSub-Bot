@@ -1017,7 +1017,7 @@ async def revoke_saved_main_invites(strict=True, legacy_only=False):
         except TelegramBadRequest as exc:
             error = str(exc).lower()
             # An already expired/revoked/invalid link is safe to forget.
-            if not any(term in error for term in ("invite_hash_invalid", "invite link is invalid", "invite link has expired", "already revoked")):
+            if not any(term in error for term in ("invite_hash_invalid", "invite_hash_expired", "invite link is invalid", "invite link has expired", "already revoked")):
                 failures.append((item["user_id"], str(exc)))
         except Exception as exc:
             failures.append((item["user_id"], str(exc)))
@@ -1197,7 +1197,7 @@ async def chat_member_handler(update):
                 except TelegramBadRequest as exc:
                     error = str(exc).lower()
                     if any(term in error for term in (
-                        "invite_hash_invalid", "invite link is invalid",
+                        "invite_hash_invalid", "invite_hash_expired", "invite link is invalid",
                         "invite link has expired", "already revoked"
                     )):
                         revoked = True
@@ -1344,7 +1344,7 @@ async def target_edit_receive(message: Message, state: FSMContext):
         except TelegramBadRequest as exc:
             error = str(exc).lower()
             if not any(term in error for term in (
-                "invite_hash_invalid", "invite link is invalid",
+                "invite_hash_invalid", "invite_hash_expired", "invite link is invalid",
                 "invite link has expired", "already revoked"
             )):
                 return await message.answer(
@@ -1457,7 +1457,7 @@ async def target_remove_confirm(callback: CallbackQuery):
         except TelegramBadRequest as exc:
             error = str(exc).lower()
             if not any(term in error for term in (
-                "invite_hash_invalid", "invite link is invalid",
+                "invite_hash_invalid", "invite_hash_expired", "invite link is invalid",
                 "invite link has expired", "already revoked"
             )):
                 revoke_failed = True
