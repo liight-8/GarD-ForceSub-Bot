@@ -895,9 +895,9 @@ async def get_force_link(message: Message, state: FSMContext):
     await state.set_state(Flow.force_confirm)
     action = "Update" if data.get("editing") else "Add"
     await message.answer(
-        "BACKUP CHANNEL PREVIEW\\n\\n"
-        f"Action: {action}\\nChannel: {data.get('channel_name') or 'Channel'}\\n"
-        f"ID: {data.get('channel_id')}\\n\\n"
+        "BACKUP CHANNEL PREVIEW\n\n"
+        f"Action: {action}\nChannel: {data.get('channel_name') or 'Channel'}\n"
+        f"ID: {data.get('channel_id')}\n\n"
         "Confirm to save this Backup Channel configuration.",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
             InlineKeyboardButton(text="Confirm", callback_data="force_confirm"),
@@ -1385,10 +1385,10 @@ async def target_edit_receive(message: Message, state: FSMContext):
     )
     await state.set_state(Flow.target_edit_confirm)
     await message.answer(
-        "TARGET CHANNEL EDIT PREVIEW\\n\\n"
-        f"Current ID: {old_channel_id}\\n"
-        f"New channel: {chat.title or 'Target Channel'}\\n"
-        f"New ID: {new_channel_id}\\n\\n"
+        "TARGET CHANNEL EDIT PREVIEW\n\n"
+        f"Current ID: {old_channel_id}\n"
+        f"New channel: {chat.title or 'Target Channel'}\n"
+        f"New ID: {new_channel_id}\n\n"
         "Confirm to replace this Target Channel. Existing user links will be retired.",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
             InlineKeyboardButton(text="Confirm Update", callback_data="target_edit_confirm"),
@@ -1444,9 +1444,9 @@ async def target_edit_confirm(callback: CallbackQuery, state: FSMContext):
             log.exception("Could not refresh Strict Entry post after Target Channel edit for user %s", user_id)
     result_text = result
     if revoke_failed:
-        result_text += "\\n\\nSome old invite links could not be revoked. They are no longer managed or approved by Strict Entry; revoke them manually if needed."
+        result_text += "\n\nSome old invite links could not be revoked. They are no longer managed or approved by Strict Entry; revoke them manually if needed."
     await callback.message.edit_text(
-        f"{result_text}\\n\\nChannel: {new_channel_name}\\nID: {new_channel_id}",
+        f"{result_text}\n\nChannel: {new_channel_name}\nID: {new_channel_id}",
         reply_markup=main_channel_keyboard()
     )
     await callback.answer("Updated.")
@@ -1721,7 +1721,7 @@ async def channel_instructions_edit(callback: CallbackQuery, state: FSMContext):
     await state.clear()
     await db.set_owner_text_input(callback.from_user.id, "channel_instructions")
     await callback.message.edit_text(
-        "CHANNEL INSTRUCTIONS\\n\\n"
+        "CHANNEL INSTRUCTIONS\n\n"
         "Send the instructions users should see above the channel list and live status.",
         reply_markup=back_keyboard("owner_channel_instructions")
     )
