@@ -1176,7 +1176,7 @@ async def claim_due_scheduled_posts():
             rows = await c.fetch("""
                 SELECT id FROM gard_scheduled_posts
                 WHERE (status='scheduled' AND scheduled_at <= NOW())
-                   OR (status='sending' AND claimed_at < NOW()-INTERVAL '10 minutes')
+                   OR (status='sending' AND (claimed_at IS NULL OR claimed_at < NOW()-INTERVAL '10 minutes'))
                 ORDER BY scheduled_at
                 FOR UPDATE SKIP LOCKED LIMIT 5
             """)
