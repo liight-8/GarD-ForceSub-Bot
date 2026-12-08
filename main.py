@@ -333,6 +333,11 @@ async def render_user_post(user_id):
             item["channel_id"] for item in target_channels
             if item["channel_id"] not in {pending["channel_id"] for pending in target_pending}
         }
+        if len(ready_targets) < len(target_pending):
+            parts.append(
+                "Some Target Channel links could not be generated. "
+                "Please try /start again or contact the owner."
+            )
         markup = user_join_keyboard(ready_targets, set(), None)
         # Keep target labels and positions stable while only showing pending targets.
         if not ready_targets:
