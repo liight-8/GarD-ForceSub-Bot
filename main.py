@@ -1307,6 +1307,7 @@ async def target_edit_receive(message: Message, state: FSMContext):
         return await message.answer("Grant GarD Invite Users permission, then try again.")
 
     old_invites = await db.get_target_invites_for_channel(old_channel_id)
+    affected = set(await db.get_all_user_post_ids())
     for item in old_invites:
         try:
             await db.current_bot(bot).revoke_chat_invite_link(
