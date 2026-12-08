@@ -256,9 +256,11 @@ async def init_db():
                 total INTEGER NOT NULL DEFAULT 0,
                 success INTEGER NOT NULL DEFAULT 0,
                 failed INTEGER NOT NULL DEFAULT 0,
-                error TEXT
+                error TEXT,
+                claimed_at TIMESTAMPTZ
             )
         """)
+        await c.execute("ALTER TABLE gard_scheduled_posts ADD COLUMN IF NOT EXISTS claimed_at TIMESTAMPTZ")
 
     await init_hourly_post_tables()
 
@@ -1090,7 +1092,8 @@ async def claim_due_scheduled_posts():
         async with c.transaction():
             rows = await c.fetch("""
                 SELECT id FROM gard_scheduled_posts
-                WHERE status='scheduled' AND scheduled_at <= NOW()
+                WHERE (status='scheduled' AND scheduled_at <= NOW())
+                   OR (status='sending' AND claimed_at < NOW()-INTERVAL '10 minutes')
                 ORDER BY scheduled_at
                 FOR UPDATE SKIP LOCKED LIMIT 5
             """)
@@ -1098,7 +1101,7 @@ async def claim_due_scheduled_posts():
             if not ids:
                 return []
             await c.execute("""
-                UPDATE gard_scheduled_posts SET status='sending'
+                UPDATE gard_scheduled_posts SET status='sending', claimed_at=NOW()
                 WHERE id = ANY($1::bigint[])
             """, ids)
             result = await c.fetch("SELECT * FROM gard_scheduled_posts WHERE id = ANY($1::bigint[])", ids)
@@ -1110,7 +1113,7 @@ async def finish_scheduled_post(post_id, total, success, failed, error=None):
         await c.execute("""
             UPDATE gard_scheduled_posts
             SET status=$2, total=$3, success=$4, failed=$5,
-                error=$6, sent_at=NOW()
+                error=$6, sent_at=NOW(), claimed_at=NULL
             WHERE id=$1
         """, post_id, "sent" if error is None else "failed", total, success, failed, error)
         await c.execute("""
