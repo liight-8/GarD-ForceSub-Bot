@@ -113,6 +113,7 @@ class Flow(StatesGroup):
     target_channel_id = State()
     target_edit_id = State()
     target_add_confirm = State()
+    target_edit_confirm = State()
     force_link = State()
     force_confirm = State()
     main_link = State()
@@ -1366,20 +1367,58 @@ async def target_edit_receive(message: Message, state: FSMContext):
         try:
             chat = await db.current_bot(bot).get_chat(new_channel_id)
         except Exception:
-            return await message.answer("Channel not accessible. Check the ID and add GarD as an administrator.")
+            return await message.answer("Channel not accessible. Check the ID and add GarD as administrator.")
     data = await state.get_data()
     old_channel_id = int(data.get("target_old_channel_id") or 0)
     try:
         member = await db.current_bot(bot).get_chat_member(new_channel_id, db.current_bot(bot).id)
     except Exception:
-        return await message.answer("Channel not accessible. Check the ID and add GarD as an administrator.")
+        return await message.answer("Channel not accessible. Check the ID and add GarD as administrator.")
     if member.status not in ("administrator", "creator"):
         return await message.answer("GarD must be an administrator in this channel.")
     if member.status == "administrator" and not member.can_invite_users:
         return await message.answer("Grant GarD Invite Users permission, then try again.")
 
-    old_invites = await db.get_target_invites_for_channel(old_channel_id)
-    affected = set(await db.get_all_user_post_ids())
+    await state.update_data(
+        target_edit_new_channel_id=new_channel_id,
+        target_edit_new_channel_name=chat.title or "Target Channel"
+    )
+    await state.set_state(Flow.target_edit_confirm)
+    await message.answer(
+        "TARGET CHANNEL EDIT PREVIEW\\n\\n"
+        f"Current ID: {old_channel_id}\\n"
+        f"New channel: {chat.title or 'Target Channel'}\\n"
+        f"New ID: {new_channel_id}\\n\\n"
+        "Confirm to replace this Target Channel. Existing user links will be retired.",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="Confirm Update", callback_data="target_edit_confirm"),
+            InlineKeyboardButton(text="Cancel", callback_data="target_edit_cancel")
+        ]])
+    )
+
+
+@dp.callback_query(F.data == "target_edit_confirm")
+async def target_edit_confirm(callback: CallbackQuery, state: FSMContext):
+    if not is_owner(callback.from_user.id):
+        return await callback.answer("Access denied", show_alert=True)
+    if await state.get_state() != Flow.target_edit_confirm.state:
+        return await callback.answer("Edit preview expired. Start again.", show_alert=True)
+    data = await state.get_data()
+    old_channel_id = int(data.get("target_old_channel_id") or 0)
+    new_channel_id = int(data.get("target_edit_new_channel_id") or 0)
+    new_channel_name = data.get("target_edit_new_channel_name") or "Target Channel"
+    if not old_channel_id or not new_channel_id:
+        await state.clear()
+        return await callback.answer("Channel details missing. Start again.", show_alert=True)
+
+    old_invites = await db.get_target_invites_for_channel(old_channel_id) if old_channel_id != new_channel_id else []
+    ok, result = await db.update_target_channel(old_channel_id, new_channel_id, new_channel_name)
+    if not ok:
+        await state.clear()
+        await callback.message.edit_text(result, reply_markup=main_channel_keyboard())
+        return await callback.answer("Not updated.", show_alert=True)
+
+    revoke_failed = False
     for item in old_invites:
         try:
             await db.current_bot(bot).revoke_chat_invite_link(
@@ -1391,34 +1430,35 @@ async def target_edit_receive(message: Message, state: FSMContext):
                 "invite_hash_invalid", "invite_hash_expired", "invite link is invalid",
                 "invite link has expired", "already revoked"
             )):
-                log.warning("Old Target invite could not be revoked during channel edit: %s", exc)
+                revoke_failed = True
+                log.warning("Old Target invite could not be revoked after edit: %s", exc)
         except Exception:
-            log.exception("Could not revoke Target invite before edit; continuing with channel replacement")
-
-    affected = set(await db.get_all_user_post_ids())
-    for item in old_invites:
-        await db.delete_user_target_invite(item["user_id"], old_channel_id)
-
-    ok, result = await db.update_target_channel(
-        old_channel_id, new_channel_id, chat.title or "Target Channel"
-    )
-    if not ok:
-        # Old links have already been revoked; clear their records so refreshed
-        # pages can issue fresh links if the original channel remains configured.
-        for user_id in affected:
-            await render_user_post(user_id)
-        return await message.answer(result)
+            revoke_failed = True
+            log.exception("Could not revoke old Target invite after edit")
 
     await state.clear()
-    for user_id in affected:
+    for user_id in await db.get_all_user_post_ids():
         try:
             await render_user_post(user_id)
         except Exception:
             log.exception("Could not refresh Strict Entry post after Target Channel edit for user %s", user_id)
-    await message.answer(
-        f"{result}\n\nChannel: {chat.title}\nID: {new_channel_id}",
+    result_text = result
+    if revoke_failed:
+        result_text += "\\n\\nSome old invite links could not be revoked. They are no longer managed or approved by Strict Entry; revoke them manually if needed."
+    await callback.message.edit_text(
+        f"{result_text}\\n\\nChannel: {new_channel_name}\\nID: {new_channel_id}",
         reply_markup=main_channel_keyboard()
     )
+    await callback.answer("Updated.")
+
+
+@dp.callback_query(F.data == "target_edit_cancel")
+async def target_edit_cancel(callback: CallbackQuery, state: FSMContext):
+    if not is_owner(callback.from_user.id):
+        return await callback.answer("Access denied", show_alert=True)
+    await state.clear()
+    await callback.message.edit_text("Target Channel edit cancelled.", reply_markup=main_channel_keyboard())
+    await callback.answer("Cancelled.")
 
 
 @dp.callback_query(F.data == "target_view")
