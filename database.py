@@ -292,6 +292,23 @@ async def init_db():
             )
         """)
         await c.execute("ALTER TABLE gard_scheduled_posts ADD COLUMN IF NOT EXISTS claimed_at TIMESTAMPTZ")
+        await c.execute("ALTER TABLE gard_scheduled_posts ADD COLUMN IF NOT EXISTS recipients_initialized BOOLEAN NOT NULL DEFAULT FALSE")
+        await c.execute("""
+            CREATE TABLE IF NOT EXISTS gard_scheduled_post_recipients (
+                post_id BIGINT NOT NULL REFERENCES gard_scheduled_posts(id) ON DELETE CASCADE,
+                user_id BIGINT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending'
+                    CHECK(status IN ('pending','sending','sent','failed')),
+                attempts INTEGER NOT NULL DEFAULT 0,
+                error TEXT,
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                PRIMARY KEY(post_id, user_id)
+            )
+        """)
+        await c.execute("""
+            CREATE INDEX IF NOT EXISTS gard_scheduled_recipient_queue_idx
+            ON gard_scheduled_post_recipients(post_id, status, updated_at)
+        """)
 
     await init_hourly_post_tables()
 
@@ -1185,7 +1202,7 @@ async def claim_due_scheduled_posts():
     async with acquire() as c:
         async with c.transaction():
             rows = await c.fetch("""
-                SELECT id FROM gard_scheduled_posts
+                SELECT id, recipients_initialized FROM gard_scheduled_posts
                 WHERE (status='scheduled' AND scheduled_at <= NOW())
                    OR (status='sending' AND (claimed_at IS NULL OR claimed_at < NOW()-INTERVAL '10 minutes'))
                 ORDER BY scheduled_at
@@ -1198,8 +1215,84 @@ async def claim_due_scheduled_posts():
                 UPDATE gard_scheduled_posts SET status='sending', claimed_at=NOW()
                 WHERE id = ANY($1::bigint[])
             """, ids)
-            result = await c.fetch("SELECT * FROM gard_scheduled_posts WHERE id = ANY($1::bigint[])", ids)
+            for row in rows:
+                if not row["recipients_initialized"]:
+                    await c.execute("""
+                        INSERT INTO gard_scheduled_post_recipients(post_id, user_id)
+                        SELECT $1, user_id FROM gard_users
+                        WHERE started_bot=TRUE AND is_blocked=FALSE
+                          AND ($2::bigint IS NULL OR user_id <> $2)
+                        ON CONFLICT(post_id, user_id) DO NOTHING
+                    """, row["id"], current_owner_id())
+                    await c.execute("""
+                        UPDATE gard_scheduled_posts SET recipients_initialized=TRUE
+                        WHERE id=$1
+                    """, row["id"])
+            result = await c.fetch(
+                "SELECT * FROM gard_scheduled_posts WHERE id = ANY($1::bigint[])",
+                ids
+            )
             return [dict(r) for r in result]
+
+
+async def claim_scheduled_post_recipients(post_id, limit=20):
+    async with acquire() as c:
+        async with c.transaction():
+            rows = await c.fetch("""
+                SELECT user_id FROM gard_scheduled_post_recipients
+                WHERE post_id=$1 AND (
+                    status='pending' OR
+                    (status='sending' AND updated_at < NOW()-INTERVAL '10 minutes')
+                )
+                ORDER BY user_id
+                FOR UPDATE SKIP LOCKED LIMIT $2
+            """, int(post_id), max(1, min(100, int(limit))))
+            ids = [int(row["user_id"]) for row in rows]
+            if ids:
+                await c.execute("""
+                    UPDATE gard_scheduled_post_recipients
+                    SET status='sending', attempts=attempts+1, updated_at=NOW(), error=NULL
+                    WHERE post_id=$1 AND user_id=ANY($2::bigint[])
+                """, int(post_id), ids)
+            return ids
+
+
+async def finish_scheduled_post_recipient(post_id, user_id, status, error=None):
+    if status not in ("sent", "failed"):
+        raise ValueError("Invalid scheduled recipient status.")
+    async with acquire() as c:
+        await c.execute("""
+            UPDATE gard_scheduled_post_recipients
+            SET status=$3, error=$4, updated_at=NOW()
+            WHERE post_id=$1 AND user_id=$2
+        """, int(post_id), int(user_id), status, str(error)[:1000] if error else None)
+
+
+async def finish_scheduled_post_if_done(post_id):
+    async with acquire() as c:
+        async with c.transaction():
+            counts = await c.fetchrow("""
+                SELECT COUNT(*)::int AS total,
+                       COUNT(*) FILTER (WHERE status='sent')::int AS success,
+                       COUNT(*) FILTER (WHERE status='failed')::int AS failed,
+                       COUNT(*) FILTER (WHERE status IN ('pending','sending'))::int AS remaining
+                FROM gard_scheduled_post_recipients WHERE post_id=$1
+            """, int(post_id))
+            if counts["remaining"]:
+                return False
+            updated = await c.fetchrow("""
+                UPDATE gard_scheduled_posts
+                SET status='sent', total=$2, success=$3, failed=$4,
+                    error=NULL, sent_at=NOW(), claimed_at=NULL
+                WHERE id=$1 AND status <> 'sent'
+                RETURNING id
+            """, int(post_id), counts["total"], counts["success"], counts["failed"])
+            if updated:
+                await c.execute("""
+                    INSERT INTO gard_broadcasts(total, success, failed)
+                    VALUES($1, $2, $3)
+                """, counts["total"], counts["success"], counts["failed"])
+            return True
 
 
 async def finish_scheduled_post(post_id, total, success, failed, error=None):
