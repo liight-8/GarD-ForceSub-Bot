@@ -109,6 +109,7 @@ async def harmless_edit_error_handler(event: ErrorEvent):
 class Flow(StatesGroup):
     channel_id = State()
     target_channel_id = State()
+    target_edit_id = State()
     force_link = State()
     main_link = State()
     decline_request = State()
@@ -1311,6 +1312,112 @@ async def target_channel_receive(message: Message, state: FSMContext):
     await message.answer(
         f"{result}\n\nChannel: {chat.title}\nID: {channel_id}\n"
         "A private Join Request link will be generated separately for each user.",
+        reply_markup=main_channel_keyboard()
+    )
+
+
+@dp.callback_query(F.data == "target_edit")
+async def target_edit(callback: CallbackQuery):
+    if not is_owner(callback.from_user.id):
+        return await callback.answer("Access denied", show_alert=True)
+    channels = await db.get_target_channels()
+    if not channels:
+        return await callback.answer("No Target Channels configured.", show_alert=True)
+    rows = [
+        [InlineKeyboardButton(
+            text=f"{channel['position']}. {channel['channel_name']}"[:60],
+            callback_data=f"target_edit_select:{channel['channel_id']}"
+        )]
+        for channel in channels
+    ]
+    rows.append([InlineKeyboardButton(text="Back", callback_data="owner_main_channel")])
+    await callback.message.edit_text("EDIT TARGET CHANNEL\n\nSelect a channel to replace:", reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+    await callback.answer()
+
+
+@dp.callback_query(F.data.startswith("target_edit_select:"))
+async def target_edit_select(callback: CallbackQuery, state: FSMContext):
+    if not is_owner(callback.from_user.id):
+        return await callback.answer("Access denied", show_alert=True)
+    try:
+        channel_id = int(callback.data.rsplit(":", 1)[1])
+    except ValueError:
+        return await callback.answer("Invalid channel.", show_alert=True)
+    channel = await db.get_target_channel(channel_id)
+    if not channel:
+        return await callback.answer("Target Channel no longer exists.", show_alert=True)
+    await state.clear()
+    await state.update_data(target_old_channel_id=channel_id)
+    await state.set_state(Flow.target_edit_id)
+    await callback.message.edit_text(
+        f"EDIT TARGET CHANNEL\n\nCurrent: {channel['channel_name']}\nID: {channel_id}\n\n"
+        "Send the new numeric Channel ID. Send the same ID to refresh its channel name.",
+        reply_markup=back_keyboard("owner_main_channel")
+    )
+    await callback.answer()
+
+
+@dp.message(Flow.target_edit_id)
+async def target_edit_receive(message: Message, state: FSMContext):
+    if not is_owner(message.from_user.id):
+        return
+    try:
+        new_channel_id = int((message.text or "").strip())
+    except ValueError:
+        return await message.answer("Send a valid numeric Channel ID.")
+    data = await state.get_data()
+    old_channel_id = int(data.get("target_old_channel_id") or 0)
+    try:
+        chat = await db.current_bot(bot).get_chat(new_channel_id)
+        member = await db.current_bot(bot).get_chat_member(new_channel_id, db.current_bot(bot).id)
+    except Exception:
+        return await message.answer("Channel not accessible. Check the ID and add GarD as an administrator.")
+    if member.status not in ("administrator", "creator"):
+        return await message.answer("GarD must be an administrator in this channel.")
+    if member.status == "administrator" and not member.can_invite_users:
+        return await message.answer("Grant GarD Invite Users permission, then try again.")
+
+    old_invites = await db.get_target_invites_for_channel(old_channel_id)
+    for item in old_invites:
+        try:
+            await db.current_bot(bot).revoke_chat_invite_link(
+                chat_id=old_channel_id, invite_link=item["invite_link"]
+            )
+        except TelegramBadRequest as exc:
+            error = str(exc).lower()
+            if not any(term in error for term in (
+                "invite_hash_invalid", "invite link is invalid",
+                "invite link has expired", "already revoked"
+            )):
+                return await message.answer(
+                    "Existing user invite links could not be revoked. Target Channel was NOT changed; fix permissions and retry."
+                )
+        except Exception:
+            log.exception("Could not revoke Target invite before edit")
+            return await message.answer(
+                "Existing user invite links could not be revoked. Target Channel was NOT changed; retry after fixing permissions."
+            )
+
+    affected = set(await db.get_users_with_target_requests(old_channel_id))
+    affected.update(await db.get_users_with_target_invites(old_channel_id))
+    for item in old_invites:
+        await db.delete_user_target_invite(item["user_id"], old_channel_id)
+
+    ok, result = await db.update_target_channel(
+        old_channel_id, new_channel_id, chat.title or "Target Channel"
+    )
+    if not ok:
+        # Old links have already been revoked; clear their records so refreshed
+        # pages can issue fresh links if the original channel remains configured.
+        for user_id in affected:
+            await render_user_post(user_id)
+        return await message.answer(result)
+
+    await state.clear()
+    for user_id in affected:
+        await render_user_post(user_id)
+    await message.answer(
+        f"{result}\n\nChannel: {chat.title}\nID: {new_channel_id}",
         reply_markup=main_channel_keyboard()
     )
 
