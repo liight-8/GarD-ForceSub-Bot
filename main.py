@@ -874,58 +874,26 @@ async def get_force_link(message: Message, state: FSMContext):
     data = await state.get_data()
 
     if data.get("editing"):
-        previous = next(
-            (item for item in await db.get_force_channels()
-             if item["channel_id"] == data["channel_id"]),
-            None
-        )
         success = await db.update_force_channel(
-            data["channel_id"], data["channel_name"], link
-        )
-        result = "Channel not found."
-        if success:
-            result = "Channel updated successfully."
-            old_link = previous.get("invite_link") if previous else None
-            if old_link and old_link != link:
-                try:
-                    await db.current_bot(bot).revoke_chat_invite_link(
-                        chat_id=data["channel_id"], invite_link=old_link
-                    )
-                except TelegramBadRequest as exc:
-                    error = str(exc).lower()
-                    if not any(term in error for term in (
-                        "invite_hash_invalid", "invite link is invalid",
-                        "invite link has expired", "already revoked"
-                    )):
-                        log.warning("Old Backup invite could not be revoked; rolling back edit: %s", exc)
-                        await db.update_force_channel(data["channel_id"], data["channel_name"], old_link)
-                        with suppress(Exception):
-                            await db.current_bot(bot).revoke_chat_invite_link(
-                                chat_id=data["channel_id"], invite_link=link
-                            )
-                        success = False
-                        result = "Old invite could not be revoked. Channel settings were restored; check bot permissions and retry."
-                except Exception:
-                    log.exception("Old Backup invite could not be revoked; rolling back edit")
-                    await db.update_force_channel(data["channel_id"], data["channel_name"], old_link)
-                    with suppress(Exception):
-                        await db.current_bot(bot).revoke_chat_invite_link(
-                            chat_id=data["channel_id"], invite_link=link
-                        )
-                    success = False
-                    result = "Old invite could not be revoked. Channel settings were restored; retry after fixing permissions."
-
-    else:
-        success, result = await db.add_force_channel(
             data["channel_id"],
             data["channel_name"],
             link
         )
+        result = (
+            "Channel updated successfully."
+            if success else "Channel not found."
+        )
+    else:
+        success = await db.add_force_channel(
+            data["channel_name"],
+            data["channel_id"],
+            link
+        )
+        result = (
+            "Channel added successfully."
+            if success else "Maximum 4 channels allowed."
+        )
 
-    # Refresh saved verification pages so an edited invite link or position is
-    # visible immediately, without waiting for the user to send /start again.
-    for user_id in await db.get_users_with_request(data["channel_id"]):
-        await render_user_post(user_id)
 
     await state.clear()
 
@@ -1019,33 +987,6 @@ async def remove_confirm(callback: CallbackQuery):
     except (ValueError, IndexError):
         return await callback.answer("Invalid channel", show_alert=True)
 
-    selected = next(
-        (item for item in await db.get_force_channels() if item["channel_id"] == channel_id),
-        None
-    )
-    if not selected:
-        return await callback.answer("Channel is no longer configured.", show_alert=True)
-    try:
-        await db.current_bot(bot).revoke_chat_invite_link(
-            chat_id=channel_id, invite_link=selected["invite_link"]
-        )
-    except TelegramBadRequest as exc:
-        error = str(exc).lower()
-        if not any(term in error for term in (
-            "invite_hash_invalid", "invite link is invalid",
-            "invite link has expired", "already revoked"
-        )):
-            log.warning("Backup invite revoke failed for %s: %s", channel_id, exc)
-            return await callback.answer(
-                "Invite link could not be revoked. Channel was NOT removed; check bot permissions and retry.",
-                show_alert=True
-            )
-    except Exception:
-        log.exception("Backup invite revoke failed for %s", channel_id)
-        return await callback.answer(
-            "Invite link could not be revoked. Channel was NOT removed; retry after fixing permissions.",
-            show_alert=True
-        )
     affected_users = await db.get_users_with_request(channel_id)
     await db.remove_force_channel(channel_id)
     # The saved request rows are gone now, so refresh each affected user while
