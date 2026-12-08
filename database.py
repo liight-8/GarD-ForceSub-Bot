@@ -523,6 +523,18 @@ async def remove_target_channel(channel_id):
             await c.execute("DELETE FROM gard_target_invites WHERE channel_id=$1", int(channel_id))
             await c.execute("DELETE FROM gard_target_requests WHERE channel_id=$1", int(channel_id))
             await c.execute("DELETE FROM gard_target_channels WHERE channel_id=$1", int(channel_id))
+            # Remove the legacy single-target setting too, otherwise startup
+            # migration would silently recreate a channel the owner removed.
+            await c.execute(
+                "DELETE FROM gard_settings WHERE key='main_channel_id' AND value=$1",
+                str(int(channel_id))
+            )
+            await c.execute(
+                "DELETE FROM gard_settings WHERE key='main_link' AND NOT EXISTS "
+                "(SELECT 1 FROM gard_settings WHERE key='main_channel_id')"
+            )
+            await c.execute("DELETE FROM gard_main_invites WHERE channel_id=$1", int(channel_id))
+            await c.execute("DELETE FROM gard_main_requests WHERE channel_id=$1", int(channel_id))
             rows = await c.fetch("SELECT channel_id FROM gard_target_channels ORDER BY position, channel_id")
             for index, item in enumerate(rows, 1):
                 await c.execute(
