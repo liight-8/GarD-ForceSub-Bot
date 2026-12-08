@@ -43,7 +43,7 @@ def test_owner_ids_keep_equal_owners_and_reject_bad_values():
 def test_alert_block_renders_safe_symbols_and_ist_time():
     uploaded = datetime(2026, 12, 9, 7, 10, tzinfo=timezone.utc)  # 12:40 PM IST
     block = render_alert(DEFAULT_ALERT_TEMPLATE, uploaded, "Private Source")
-    assert "✦ NEW POST ALERT" in block
+    assert "✦ New Post Alert 🔔" in block
     assert "◷ 12:40 PM · Private Source" in block
     assert "↗ Join now, link badalti rehti hai" in block
     assert "black square" not in block

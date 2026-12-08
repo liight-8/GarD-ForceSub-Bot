@@ -12,7 +12,7 @@ from config import APPROVAL_DELAY_SECONDS
 import vault.db as db
 from domain import retry_after_seconds, send_attempts_exhausted, utcnow
 from vault.common import answer, is_owner, notify_owner, telegram_error_code
-from vault.keyboards import channel_remove_keyboard
+from vault.keyboards import back, channel_remove_keyboard
 from vault.texts import owner_screen
 
 log = logging.getLogger("pv.approval")
@@ -25,7 +25,10 @@ async def approval_manage(callback: CallbackQuery) -> None:
     channels = await db.list_feature_channels("request_approval")
     if callback.data.endswith("view"):
         body = "\n".join(f"{c['title']} (<code>{c['chat_id']}</code>)" for c in channels) or "No channels configured here."
-        await callback.message.edit_text(owner_screen("Request Approval channels", body), parse_mode="HTML")
+        await callback.message.edit_text(
+            owner_screen("Request Approval channels", body),
+            parse_mode="HTML", reply_markup=back("pv:ra:home"),
+        )
     else:
         await callback.message.edit_text(
             owner_screen("Remove channel", "Only this feature's list is changed."),

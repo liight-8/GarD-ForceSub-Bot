@@ -130,7 +130,7 @@ async def rotate_confirm(callback: CallbackQuery, bot) -> None:
     await show_mapping(callback)
 
 
-@router.callback_query(F.data.startswith("pv:lr:alert"))
+@router.callback_query(F.data == "pv:lr:alert")
 async def alert_menu(callback: CallbackQuery) -> None:
     template = await db.get_text("alert_template")
     await callback.message.edit_text(

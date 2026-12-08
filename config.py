@@ -81,7 +81,7 @@ SCHEDULER_TICK_SECONDS = 10
 ERROR_DEDUP_WINDOW = timedelta(hours=1)
 
 DEFAULT_ALERT_TEMPLATE = (
-    "✦ NEW POST ALERT\n"
+    "✦ New Post Alert 🔔\n"
     "◷ {time} · {channel}\n"
     "↗ Join now, link badalti rehti hai"
 )

@@ -35,7 +35,7 @@ Buttons: `Link Rotate | Strict Entry` / `Request Approval` / `Statistics` / `Bro
 - The owner caption stays on top. The default editable alert block below it is:
 
 ```text
-✦ NEW POST ALERT
+✦ New Post Alert 🔔
 ◷ {time} · {channel}
 ↗ Join now, link badalti rehti hai
 ```

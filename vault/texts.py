@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from html import escape
+
 from config import (
     DEFAULT_ALERT_TEMPLATE,
     INTERVAL_HOURS,
@@ -56,7 +58,7 @@ def alert_settings_text(template: str) -> str:
     return owner_screen(
         "New Post Alert",
         "Variables: {time} (IST upload time) and {channel} (source title).\n\n"
-        f"<pre>{template}</pre>",
+        f"<pre>{escape(template)}</pre>",
         "Edit, preview or reset the alert block.",
     )
 

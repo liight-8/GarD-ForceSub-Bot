@@ -21,6 +21,11 @@ def test_owner_menu_text_and_exact_button_layout():
     assert '[button("Statistics", "pv:st:home")]' in keys
     assert '[button("Broadcast", "pv:bc:home")]' in keys
     assert "Hourly Post" not in keys
+    assert '"link_rotate": "pv:lr:home"' in keys
+    assert '"strict_entry": "pv:se:home"' in keys
+    assert '"request_approval": "pv:ra:home"' in keys
+    assert 'back("pv:se:home")' in source("vault/strict_entry.py")
+    assert 'back("pv:ra:home")' in source("vault/request_approval.py")
 
 
 def test_both_owner_ids_are_equal_owners():
@@ -70,6 +75,7 @@ def test_twenty_post_cap_and_retire_flow():
 def test_alert_batching_and_47_hour_refresh():
     sql = source("supabase/migrations/001_initial.sql")
     alert = source("vault/alert.py")
+    keys = source("vault/keyboards.py")
     sched = source("vault/scheduler.py")
     assert "INTERVAL '10 minutes'" in source("vault/db.py")
     assert "REFRESH_LEAD = timedelta(hours=47)" in source("config.py")
@@ -77,6 +83,8 @@ def test_alert_batching_and_47_hour_refresh():
     assert "status IN ('pending', 'running')" in sql
     assert "channel_post" in alert
     assert "media_group_id" in alert
+    assert "pv:txt:edit:link_rotate:alert_template" in keys
+    assert 'F.data == "pv:lr:alert"' in source("vault/link_rotate.py")
     assert "SAFETY_REFRESH" in sched
     assert "ALERT_REPOST" in sched
     assert "supersede_alert_jobs" in source("vault/db.py")
@@ -122,6 +130,6 @@ def test_webhook_health_and_deployment_files():
 
 def test_unicode_glyphs_are_real_characters():
     texts = source("vault/texts.py")
-    for glyph in ("✦", "◷", "↗"):
+    for glyph in ("✦", "◷", "↗", "🔔"):
         assert glyph in source("config.py") or glyph in texts
         assert "\ufffd" not in texts

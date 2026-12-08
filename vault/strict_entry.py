@@ -13,7 +13,7 @@ from config import INVITE_TTL
 import vault.db as db
 from domain import utcnow
 from vault.common import answer, is_owner, notify_owner, safe_delete, touch
-from vault.keyboards import strict_user_keyboard
+from vault.keyboards import back, strict_user_keyboard
 from vault.texts import owner_screen, strict_user_screen
 
 log = logging.getLogger("pv.strict")
@@ -37,7 +37,8 @@ async def strict_manage(callback: CallbackQuery) -> None:
         lines = [f"<b>{c['section']}</b>: {c['title']} (<code>{c['chat_id']}</code>)" for c in channels]
         body = "\n".join(lines) or "No channels configured."
         await callback.message.edit_text(
-            owner_screen("Strict Entry channels", body), parse_mode="HTML"
+            owner_screen("Strict Entry channels", body),
+            parse_mode="HTML", reply_markup=back("pv:se:home"),
         )
     else:
         from vault.keyboards import channel_remove_keyboard

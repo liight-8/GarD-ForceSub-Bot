@@ -7,6 +7,7 @@ import json
 import logging
 import uuid
 from contextlib import suppress
+from html import escape
 
 from aiogram import Router, F
 from aiogram.filters import StateFilter
@@ -91,7 +92,7 @@ async def compose_buttons(message: Message, state: FSMContext) -> None:
         await message.delete()
     preview_text = json.dumps(data["payload"], ensure_ascii=False)[:900]
     await message.answer(
-        owner_screen("Broadcast preview", f"<pre>{preview_text}</pre>\nButtons: {len(buttons)}",
+        owner_screen("Broadcast preview", f"<pre>{escape(preview_text)}</pre>\nButtons: {len(buttons)}",
                      "Confirm sends to started, non-blocked users only."),
         parse_mode="HTML", reply_markup=broadcast_confirm_keyboard(),
     )

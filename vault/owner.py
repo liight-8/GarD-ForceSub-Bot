@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from contextlib import suppress
+from html import escape
 
 from aiogram import Router, F
 from aiogram.filters import CommandStart, StateFilter
@@ -130,7 +131,7 @@ async def text_menu(callback: CallbackQuery, state: FSMContext) -> None:
     elif action == "preview":
         value = await db.get_text(key)
         await callback.message.edit_text(
-            owner_screen("Preview", f"<pre>{value}</pre>", "This is exactly what users will see."),
+            owner_screen("Preview", f"<pre>{escape(value)}</pre>", "This is exactly what users will see."),
             parse_mode="HTML", reply_markup=text_editor_keyboard(feature, key),
         )
     elif action == "reset":

@@ -89,9 +89,12 @@ def retire_list_keyboard(posts: list[dict], mapping_id: int) -> InlineKeyboardMa
 
 
 def alert_keyboard() -> InlineKeyboardMarkup:
+    # Use the shared text editor flow (Edit / Preview / Reset) so these buttons
+    # work exactly like other editable texts.
     return markup([
-        [button("Edit", "pv:lr:alert:edit"), button("Preview", "pv:lr:alert:preview")],
-        [button("Reset to Default", "pv:lr:alert:reset")],
+        [button("Edit", "pv:txt:edit:link_rotate:alert_template"),
+         button("Preview", "pv:txt:preview:link_rotate:alert_template")],
+        [button("Reset to Default", "pv:txt:reset:link_rotate:alert_template")],
         [button("Back", "pv:lr:home")],
     ])
 
@@ -113,9 +116,16 @@ def section_keyboard(feature: str) -> InlineKeyboardMarkup:
     return markup([[button("Continue", f"pv:ch:add:{feature}:default")]])
 
 
+FEATURE_HOME = {
+    "link_rotate": "pv:lr:home",
+    "strict_entry": "pv:se:home",
+    "request_approval": "pv:ra:home",
+}
+
+
 def channel_remove_keyboard(feature: str, channels: list[dict]) -> InlineKeyboardMarkup:
     rows = [[button(c["title"] or str(c["chat_id"]), f"pv:ch:remove:{feature}:{c['chat_id']}")] for c in channels]
-    rows.append([button("Back", f"pv:{feature[:2]}:home")])
+    rows.append([button("Back", FEATURE_HOME.get(feature, "pv:home"))])
     return markup(rows)
 
 
