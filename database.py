@@ -2073,7 +2073,7 @@ async def get_owner_for_invite(invite_link):
 
 
 async def rebuild_owner_routes(owner_id, tenant_id=None):
-    """Backfill exclusive channel/invite routing from an owner's existing schema."""
+    """Backfill exclusive channel and invite routing for the existing owner schema."""
     owner_id = int(owner_id)
     async with tenant_context(tenant_id, owner_id):
         async with acquire() as c:
