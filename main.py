@@ -1258,8 +1258,9 @@ async def chat_member_handler(update):
 
     backup_ids = {ch["channel_id"] for ch in await db.get_force_channels()}
     if channel_id in backup_ids:
-        if present:
-            await db.delete_user_request(user_id, channel_id)
+        # A membership update in either direction invalidates the old request
+        # marker; render_user_post will re-check actual membership.
+        await db.delete_user_request(user_id, channel_id)
         await render_user_post(user_id)
         if present:
             await approve_pending_target_requests(user_id)
