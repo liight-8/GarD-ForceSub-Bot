@@ -130,6 +130,7 @@ def request_approval_router(bot: Bot, owner_id: int, owner_ids=None) -> Router:
         if not is_owner(call.from_user.id):
             return await call.answer("Access denied.", show_alert=True)
         await state.clear()
+        await db.clear_owner_text_input(call.from_user.id)
         await show_panel(call.message)
         await call.answer()
 
@@ -138,6 +139,7 @@ def request_approval_router(bot: Bot, owner_id: int, owner_ids=None) -> Router:
     async def outro_menu(call: CallbackQuery):
         if not is_owner(call.from_user.id):
             return await call.answer("Access denied.", show_alert=True)
+        await db.clear_owner_text_input(call.from_user.id)
         value = await db.get_request_approval_outro()
         status = "A custom Outro is saved." if value else "No custom Outro saved. The default approval message will be used."
         await call.message.edit_text(
