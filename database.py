@@ -237,7 +237,7 @@ async def init_db():
             FROM gard_main_invites i
             JOIN gard_target_channels t ON t.channel_id=i.channel_id
             WHERE i.invite_mode='request'
-            ON CONFLICT(user_id, channel_id) DO NOTHING
+            ON CONFLICT DO NOTHING
         """)
         await c.execute("""
             DELETE FROM gard_main_invites i
