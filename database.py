@@ -147,6 +147,35 @@ async def init_db():
             )
         """)
         await c.execute("""
+            CREATE TABLE IF NOT EXISTS gard_broadcast_jobs (
+                job_id BIGSERIAL PRIMARY KEY,
+                source_chat BIGINT NOT NULL,
+                source_message BIGINT NOT NULL,
+                links JSONB NOT NULL DEFAULT '[]'::jsonb,
+                status TEXT NOT NULL DEFAULT 'pending'
+                    CHECK(status IN ('pending','running','completed')),
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                started_at TIMESTAMPTZ,
+                completed_at TIMESTAMPTZ
+            )
+        """)
+        await c.execute("""
+            CREATE TABLE IF NOT EXISTS gard_broadcast_recipients (
+                job_id BIGINT NOT NULL REFERENCES gard_broadcast_jobs(job_id) ON DELETE CASCADE,
+                user_id BIGINT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending'
+                    CHECK(status IN ('pending','sending','sent','failed')),
+                attempts INTEGER NOT NULL DEFAULT 0,
+                error TEXT,
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                PRIMARY KEY(job_id, user_id)
+            )
+        """)
+        await c.execute("""
+            CREATE INDEX IF NOT EXISTS gard_broadcast_recipient_queue_idx
+            ON gard_broadcast_recipients(job_id, status, updated_at)
+        """)
+        await c.execute("""
             CREATE TABLE IF NOT EXISTS gard_main_invites (
                 user_id BIGINT PRIMARY KEY,
                 channel_id BIGINT NOT NULL,
@@ -743,6 +772,118 @@ async def get_user_message(user_id):
     async with acquire() as c:
         r = await c.fetchrow("SELECT chat_id, message_id FROM gard_user_posts WHERE user_id=$1", user_id)
         return (r["chat_id"], r["message_id"]) if r else None
+
+
+# Durable, resumable Main Owner broadcast queue.
+async def create_broadcast_job(source_chat, source_message, links=None):
+    main_owner_id = current_data_owner_id()
+    if main_owner_id is None or current_tenant_id() is not None or current_owner_id() != main_owner_id:
+        raise PermissionError("Only the Main Owner can create a personal broadcast.")
+    import json
+    async with acquire() as c:
+        async with c.transaction():
+            row = await c.fetchrow("""
+                INSERT INTO gard_broadcast_jobs(source_chat, source_message, links)
+                VALUES($1, $2, $3::jsonb) RETURNING job_id
+            """, int(source_chat), int(source_message), json.dumps(links or []))
+            job_id = int(row["job_id"])
+            await c.execute("""
+                INSERT INTO gard_broadcast_recipients(job_id, user_id)
+                SELECT $1, user_id FROM gard_users
+                WHERE started_bot=TRUE AND is_blocked=FALSE AND user_id <> $2
+                ON CONFLICT(job_id, user_id) DO NOTHING
+            """, job_id, int(main_owner_id))
+            total = int(await c.fetchval(
+                "SELECT COUNT(*) FROM gard_broadcast_recipients WHERE job_id=$1", job_id
+            ) or 0)
+            return {"job_id": job_id, "total": total}
+
+
+async def get_next_broadcast_job():
+    async with acquire() as c:
+        async with c.transaction():
+            row = await c.fetchrow("""
+                SELECT j.job_id, j.source_chat, j.source_message, j.links
+                FROM gard_broadcast_jobs j
+                WHERE j.status IN ('pending','running')
+                  AND EXISTS (
+                    SELECT 1 FROM gard_broadcast_recipients r
+                    WHERE r.job_id=j.job_id
+                      AND (r.status='pending' OR
+                           (r.status='sending' AND r.updated_at < NOW()-INTERVAL '10 minutes'))
+                  )
+                ORDER BY j.created_at, j.job_id
+                FOR UPDATE SKIP LOCKED LIMIT 1
+            """)
+            if not row:
+                return None
+            await c.execute("""
+                UPDATE gard_broadcast_jobs
+                SET status='running', started_at=COALESCE(started_at, NOW())
+                WHERE job_id=$1
+            """, row["job_id"])
+            return dict(row)
+
+
+async def claim_broadcast_recipients(job_id, limit=20):
+    async with acquire() as c:
+        async with c.transaction():
+            rows = await c.fetch("""
+                SELECT user_id FROM gard_broadcast_recipients
+                WHERE job_id=$1 AND (
+                    status='pending' OR
+                    (status='sending' AND updated_at < NOW()-INTERVAL '10 minutes')
+                )
+                ORDER BY user_id
+                FOR UPDATE SKIP LOCKED LIMIT $2
+            """, int(job_id), max(1, min(100, int(limit))))
+            ids = [int(row["user_id"]) for row in rows]
+            if ids:
+                await c.execute("""
+                    UPDATE gard_broadcast_recipients
+                    SET status='sending', attempts=attempts+1, updated_at=NOW(), error=NULL
+                    WHERE job_id=$1 AND user_id=ANY($2::bigint[])
+                """, int(job_id), ids)
+            return ids
+
+
+async def finish_broadcast_recipient(job_id, user_id, status, error=None):
+    if status not in ("sent", "failed"):
+        raise ValueError("Invalid broadcast recipient status.")
+    async with acquire() as c:
+        await c.execute("""
+            UPDATE gard_broadcast_recipients
+            SET status=$3, error=$4, updated_at=NOW()
+            WHERE job_id=$1 AND user_id=$2
+        """, int(job_id), int(user_id), status, str(error)[:1000] if error else None)
+
+
+async def finish_broadcast_job_if_done(job_id):
+    async with acquire() as c:
+        async with c.transaction():
+            counts = await c.fetchrow("""
+                SELECT COUNT(*)::int AS total,
+                       COUNT(*) FILTER (WHERE status='sent')::int AS success,
+                       COUNT(*) FILTER (WHERE status='failed')::int AS failed,
+                       COUNT(*) FILTER (WHERE status IN ('pending','sending'))::int AS remaining
+                FROM gard_broadcast_recipients WHERE job_id=$1
+            """, int(job_id))
+            if counts["remaining"]:
+                return False
+            updated = await c.fetchrow("""
+                UPDATE gard_broadcast_jobs
+                SET status='completed', completed_at=NOW()
+                WHERE job_id=$1 AND status <> 'completed'
+                RETURNING job_id
+            """, int(job_id))
+            if updated:
+                await c.execute("""
+                    INSERT INTO gard_broadcasts(total, success, failed)
+                    VALUES($1, $2, $3)
+                """, counts["total"], counts["success"], counts["failed"])
+            return True
+
+
 
 
 async def record_broadcast(total, success, failed):
