@@ -108,6 +108,7 @@ async def harmless_edit_error_handler(event: ErrorEvent):
 
 class Flow(StatesGroup):
     channel_id = State()
+    target_channel_id = State()
     force_link = State()
     main_link = State()
     decline_request = State()
@@ -225,104 +226,118 @@ def member_is_present(member):
 
 
 async def render_user_post(user_id):
+    """Render one consistent Strict Entry state for Backup + up to four Targets."""
     if db.current_tenant_id() is not None and not db.is_feature_published("strict_entry"):
         return
-    channels = await db.get_force_channels()
-    main_channel_id = await db.get_main_channel_id()
-    target = await db.get_user_message(user_id)
-    if not target:
+    target_message = await db.get_user_message(user_id)
+    if not target_message:
         return
 
-    # Always evaluate the currently configured Force channels first.
-    # This ensures a newly added channel is required on the user's next /start,
-    # even if the user is already a member of the Main Channel.
-    received = set(await db.get_user_requests(user_id))
-    status_lines = []
-    pending_channels = []
+    backup_channels = await db.get_force_channels()
+    target_channels = await db.get_target_channels()
+    received_requests = set(await db.get_user_requests(user_id))
+    intro = (await db.get_instructions()).strip()
+    outro = await db.get_ending_text()
 
-    for channel in channels:
+    backup_pending = []
+    backup_lines = []
+    for channel in backup_channels:
         channel_id = channel["channel_id"]
-        done = channel_id in received
+        done = channel_id in received_requests
         if not done:
             try:
                 member = await db.current_bot(bot).get_chat_member(channel_id, user_id)
                 done = member_is_present(member)
             except Exception as exc:
-                log.warning("Membership check failed for user %s in %s: %s", user_id, channel_id, exc)
+                log.warning("Backup membership check failed for user %s in %s: %s", user_id, channel_id, exc)
         if done:
-            status_lines.append(f"JOIN {channel['position']}    |    Done")
+            backup_lines.append(f"BACKUP {channel['position']} | Done")
         else:
-            status_lines.append(f"JOIN {channel['position']}    |    Pending...")
-            pending_channels.append(channel)
+            backup_lines.append(f"BACKUP {channel['position']} | Pending...")
+            backup_pending.append(channel)
 
-    instructions = await db.get_instructions()
-    all_force_done = not pending_channels
-
-    if all_force_done:
-        # Advance this same saved message to the unlocked stage.
-        # Do not repeat Force-channel status rows or DONE buttons on this stage.
-        text = "ACCESS UNLOCKED\n\nYou can now join the Target Channel below."
-    else:
-        text_parts = []
-        if instructions:
-            text_parts.append(instructions)
-        text_parts.append(
-            "HOW TO COMPLETE\n"
-            "1. Tap each JOIN button below.\n"
-            "2. Join the channel or submit its Join Request.\n"
-            "3. Wait until the status changes to Done.\n"
-            "4. When every requirement is complete, the Target Channel button will appear.\n\n"
-            "If your status does not refresh, send /start again."
-        )
-        if status_lines:
-            text_parts.append("\n".join(status_lines))
-        text = "\n\n".join(text_parts)
-
-    # If the user is already in the Main Channel, show the configured ending text.
-    if all_force_done and main_channel_id:
+    # The Outro is shown only after the user is a member of every configured
+    # Target Channel. With no targets configured, never falsely show success.
+    target_pending = []
+    target_lines = []
+    for channel in target_channels:
         try:
-            main_member = await db.current_bot(bot).get_chat_member(main_channel_id, user_id)
-            if member_is_present(main_member):
-                await safe_edit(target[0], target[1], await db.get_ending_text(), None)
-                return
+            member = await db.current_bot(bot).get_chat_member(channel["channel_id"], user_id)
+            done = member_is_present(member)
         except Exception as exc:
-            log.warning("Main Channel membership check failed for user %s: %s", user_id, exc)
+            log.warning("Target membership check failed for user %s in %s: %s", user_id, channel["channel_id"], exc)
+            done = False
+        if done:
+            target_lines.append(f"TARGET {channel['position']} | Done")
+        else:
+            target_lines.append(f"TARGET {channel['position']} | Pending...")
+            target_pending.append(channel)
 
-    main_invite = None
-    if all_force_done and main_channel_id:
-        invite = await db.get_user_main_invite(user_id, main_channel_id)
-        invite_mode = await db.get_user_main_invite_mode(user_id, main_channel_id)
-        # Keep the existing Main Channel join-request invite flow.
-        if invite and invite_mode == "direct":
-            with suppress(Exception):
-                await db.current_bot(bot).revoke_chat_invite_link(chat_id=main_channel_id, invite_link=invite)
-            await db.delete_user_main_invite(user_id)
-            invite = None
+    if target_channels and not target_pending:
+        await safe_edit(target_message[0], target_message[1], outro, None)
+        return
 
-        if not invite:
-            try:
-                created = await db.current_bot(bot).create_chat_invite_link(
-                    chat_id=main_channel_id,
-                    creates_join_request=True,
-                    name=f"GarD-{user_id}"
-                )
-                invite = created.invite_link
-                await db.save_user_main_invite(user_id, main_channel_id, invite, mode="request")
-            except Exception:
-                log.exception("Could not create Main Channel Join Request link for user %s", user_id)
-        main_invite = invite
+    parts = []
+    if intro:
+        parts.append(intro)
 
-    if all_force_done:
-        markup = main_join_keyboard(main_invite) if main_invite else None
-    else:
-        completed_ids = {
-            channel["channel_id"]
-            for channel in channels
-            if channel["channel_id"] not in {c["channel_id"] for c in pending_channels}
+    if not target_channels:
+        parts.append(
+            "TARGET CHANNEL NOT CONFIGURED\n\n"
+            "The owner has not added a Target Channel yet. Please try again later."
+        )
+        await safe_edit(target_message[0], target_message[1], "\n\n".join(parts), None)
+        return
+
+    if backup_pending:
+        parts.append(
+            "HOW TO COMPLETE\n"
+            "1. Join or submit a Join Request for every Backup Channel below.\n"
+            "2. Wait until each requirement shows Done.\n"
+            "3. Target Channel buttons will appear after Backup requirements are complete."
+        )
+        parts.extend(backup_lines)
+        backup_completed_ids = {
+            item["channel_id"] for item in backup_channels
+            if item["channel_id"] not in {pending["channel_id"] for pending in backup_pending}
         }
-        markup = user_join_keyboard(channels, completed_ids)
+        markup = user_join_keyboard(backup_channels, backup_completed_ids)
+    else:
+        parts.append(
+            "HOW TO COMPLETE\n"
+            "Join or submit a Join Request for every Target Channel below. "
+            "The Outro will appear after all Target Channels are joined."
+        )
+        parts.extend(target_lines)
+        ready_targets = []
+        for channel in target_pending:
+            invite = await db.get_user_target_invite(user_id, channel["channel_id"])
+            if not invite:
+                try:
+                    created = await db.current_bot(bot).create_chat_invite_link(
+                        chat_id=channel["channel_id"],
+                        creates_join_request=True,
+                        name=f"PV-{user_id}-{channel['position']}"
+                    )
+                    invite = created.invite_link
+                    await db.save_user_target_invite(user_id, channel["channel_id"], invite)
+                except Exception:
+                    log.exception(
+                        "Could not create Target invite for user %s channel %s",
+                        user_id, channel["channel_id"]
+                    )
+            if invite:
+                ready_targets.append({**channel, "invite_link": invite})
+        completed_ids = {
+            item["channel_id"] for item in target_channels
+            if item["channel_id"] not in {pending["channel_id"] for pending in target_pending}
+        }
+        markup = user_join_keyboard(ready_targets, set(), None)
+        # Keep target labels and positions stable while only showing pending targets.
+        if not ready_targets:
+            markup = None
 
-    await safe_edit(target[0], target[1], text, markup)
+    await safe_edit(target_message[0], target_message[1], "\n\n".join(parts), markup)
 
 
 @dp.message(CommandStart())
@@ -332,6 +347,9 @@ async def start_handler(message: Message, state: FSMContext):
 
     # Always show a fresh Owner Panel in the current chat.
     # The audience URL is available separately through /audience.
+    if message.chat.type != "private":
+        return
+
     if user.id in OWNER_IDS:
         markup = owner_main_keyboard()
         greeting = "Hello there,\nNobody is coming to save your condition.✨"
@@ -385,6 +403,30 @@ async def force_done_callback(callback: CallbackQuery):
 
 
 @dp.chat_join_request()
+async def approve_pending_target_requests(user_id):
+    """Approve this user's Target requests only after all Backup requirements pass."""
+    if not await user_meets_force_conditions(user_id):
+        return
+    for pending in await db.get_target_requests(user_id):
+        channel_id = int(pending["channel_id"])
+        try:
+            await db.current_bot(bot).approve_chat_join_request(
+                chat_id=channel_id, user_id=int(user_id)
+            )
+            await db.delete_target_request(user_id, channel_id)
+        except TelegramBadRequest as exc:
+            log.warning(
+                "Target request approval is still pending for user %s channel %s: %s",
+                user_id, channel_id, exc
+            )
+        except Exception:
+            log.exception(
+                "Target request approval failed for user %s channel %s",
+                user_id, channel_id
+            )
+
+
+@dp.chat_join_request()
 async def join_request_handler(request: ChatJoinRequest):
     if db.current_owner_id() is None:
         return
@@ -392,29 +434,28 @@ async def join_request_handler(request: ChatJoinRequest):
     channel_id = request.chat.id
     await db.save_user(user.id, user.username, user.first_name)
 
-    # Request Approval is handled separately before the existing channel workflows.
+    if db.current_tenant_id() is None or db.is_feature_published("strict_entry"):
+        backup_channels = await db.get_force_channels()
+        if any(ch["channel_id"] == channel_id for ch in backup_channels):
+            await db.save_user_request(user.id, channel_id)
+            await render_user_post(user.id)
+            await approve_pending_target_requests(user.id)
+            return
+
+        target_channels = await db.get_target_channels()
+        if any(ch["channel_id"] == channel_id for ch in target_channels):
+            invite_link = request.invite_link.invite_link if request.invite_link else None
+            await db.save_target_request(user.id, channel_id, invite_link)
+            if await user_meets_force_conditions(user.id):
+                await approve_pending_target_requests(user.id)
+            await render_user_post(user.id)
+            return
+
+    # Strict Entry channel routes take precedence. This prevents Request Approval
+    # from approving a channel that is also a Backup or Target requirement.
     if db.current_tenant_id() is None or db.is_feature_published("request_approval"):
         if await process_request_approval_join(db.current_bot(bot), request):
             return
-
-    if db.current_tenant_id() is not None and not db.is_feature_published("strict_entry"):
-        return
-    channels = await db.get_force_channels()
-    if any(ch["channel_id"] == channel_id for ch in channels):
-        await db.save_user_request(user.id, channel_id)
-        await render_user_post(user.id)
-        # A previously submitted Main Channel request can now be approved.
-        await approve_pending_main_request(user.id)
-        return
-
-    main_channel_id = await db.get_main_channel_id()
-    if main_channel_id and channel_id == main_channel_id:
-        invite_link = request.invite_link.invite_link if request.invite_link else None
-        await db.save_main_request(user.id, channel_id, invite_link)
-        # If conditions are incomplete, leave the request pending. Never decline it.
-        if await user_meets_force_conditions(user.id):
-            await approve_pending_main_request(user.id)
-        return
 
 
 # OWNER MAIN MENU
@@ -451,8 +492,8 @@ async def owner_menu(callback: CallbackQuery, state: FSMContext):
             "STRICT ENTRY\n\n"
             "Manage the complete user-verification journey.\n\n"
             "FEATURES\n\n"
-            "• BACKUP CHANNEL — Users must complete every configured requirement.\n"
-            "• TARGET CHANNEL — The final destination users can request to join.\n"
+            "• BACKUP CHANNEL — Optional; add up to 4 channels.\n"
+            "• TARGET CHANNEL — Add up to 4 channels; Target-only mode is supported.\n"
             "• INTRO / OUTRO — Customize verification and welcome messages.\n"
             "• USER DECLINE — Manually decline a pending request when required."
         )
@@ -461,7 +502,7 @@ async def owner_menu(callback: CallbackQuery, state: FSMContext):
     elif key == "owner_force":
         text = (
             "BACKUP CHANNEL\n\n"
-            "Users must complete every configured Backup Channel requirement before the Target Channel is unlocked.\n\n"
+            "Optional. Users must complete every configured Backup Channel requirement before Target Channels are unlocked.\n\n"
             "SETUP GUIDE\n\n"
             "1. Add GarD as an administrator in each channel.\n"
             "2. Grant permission to create invite links and receive join requests.\n"
@@ -475,14 +516,13 @@ async def owner_menu(callback: CallbackQuery, state: FSMContext):
 
     elif key == "owner_main_channel":
         text = (
-            "TARGET CHANNEL\n\n"
-            "This is the final destination users can request to join after completing all Backup Channel requirements.\n\n"
-            "SETUP GUIDE\n\n"
-            "1. Add GarD as an administrator in the target channel.\n"
-            "2. Grant the Invite Users permission.\n"
-            "3. Select Set Main and send the numeric Channel ID.\n"
-            "4. Select View Main to verify the saved destination.\n\n"
-            "Join requests are approved only after every required Backup Channel condition is complete."
+            "TARGET CHANNELS\n\n"
+            "Add up to 4 public or private Target Channels. Backup Channels are optional, so Target-only setup is supported.\n\n"
+            "1. Add GarD as an administrator in each channel.\n"
+            "2. Grant Invite Users permission.\n"
+            "3. Add each numeric Channel ID.\n"
+            "4. Users receive a private Join Request link for each Target Channel.\n\n"
+            "Target requests are approved only after all configured Backup requirements are complete. The Outro appears after the user joins every Target Channel."
         )
         markup = main_channel_keyboard()
 
@@ -550,8 +590,8 @@ async def owner_menu(callback: CallbackQuery, state: FSMContext):
     elif key == "owner_instructions":
         text = (
             "INTRO\n\n"
-            "This message appears on the user verification page.\n\n"
-            "Write clear, short instructions that explain which channels users must join or request to join."
+            "This message appears at the top of the user verification page on every /start, including Target-only setups.\n\n"
+            "Write clear instructions for users."
         )
         markup = instructions_keyboard()
 
@@ -1132,52 +1172,189 @@ async def chat_member_handler(update):
         return
     if db.current_tenant_id() is not None and not db.is_feature_published("strict_entry"):
         return
+
     user_id = update.new_chat_member.user.id
     channel_id = update.chat.id
-    new_member = update.new_chat_member
-    main_channel_id = await db.get_main_channel_id()
+    member = update.new_chat_member
+    present = member_is_present(member)
 
-    if main_channel_id and channel_id == main_channel_id:
-        if member_is_present(new_member):
-            target = await db.get_user_message(user_id)
-            thank_you = await db.get_ending_text()
-            saved_invite = await db.get_user_main_invite(user_id, main_channel_id)
-            if target:
-                await safe_edit(
-                    target[0],
-                    target[1],
-                    thank_you,
-                    main_join_keyboard(saved_invite) if saved_invite else None
-                )
-                if saved_invite:
-                    asyncio.create_task(
-                        remove_main_button_after_five_minutes(
-                            user_id, target[0], target[1], main_channel_id, saved_invite
-                        )
+    target_ids = {ch["channel_id"] for ch in await db.get_target_channels()}
+    if channel_id in target_ids:
+        if present:
+            await db.delete_target_request(user_id, channel_id)
+            saved_invite = await db.get_user_target_invite(user_id, channel_id)
+            if saved_invite:
+                try:
+                    await db.current_bot(bot).revoke_chat_invite_link(
+                        chat_id=channel_id, invite_link=saved_invite
                     )
-            else:
-                with suppress(Exception):
-                    await db.current_bot(bot).send_message(
-                        user_id,
-                        thank_you,
-                        reply_markup=main_join_keyboard(saved_invite) if saved_invite else None
-                    )
-            await db.delete_main_request(user_id)
+                except TelegramBadRequest as exc:
+                    log.info("Target invite already used/expired for %s: %s", user_id, exc)
+                except Exception:
+                    log.exception("Could not revoke used Target invite for %s", user_id)
+                await db.delete_user_target_invite(user_id, channel_id)
         else:
-            # A user left the Main Channel: refresh their latest Strict Entry
-            # page so the Main Channel Join button becomes available again.
-            await db.delete_main_request(user_id)
-            await render_user_post(user_id)
-        return
-
-    if not member_is_present(new_member):
-        return
-
-    force_ids = {ch["channel_id"] for ch in await db.get_force_channels()}
-    if channel_id in force_ids:
-        await db.delete_user_request(user_id, channel_id)
+            await db.delete_target_request(user_id, channel_id)
         await render_user_post(user_id)
-        await approve_pending_main_request(user_id)
+        return
+
+    backup_ids = {ch["channel_id"] for ch in await db.get_force_channels()}
+    if channel_id in backup_ids:
+        if present:
+            await db.delete_user_request(user_id, channel_id)
+        await render_user_post(user_id)
+        if present:
+            await approve_pending_target_requests(user_id)
+        return
+
+
+# MULTI-TARGET CHANNEL MANAGEMENT
+
+@dp.callback_query(F.data == "target_add")
+async def target_add(callback: CallbackQuery, state: FSMContext):
+    if not is_owner(callback.from_user.id):
+        return await callback.answer("Access denied", show_alert=True)
+    if len(await db.get_target_channels()) >= 4:
+        return await callback.answer("Maximum 4 Target Channels allowed.", show_alert=True)
+    await state.clear()
+    await state.set_state(Flow.target_channel_id)
+    await callback.message.edit_text(
+        "ADD TARGET CHANNEL\n\n"
+        "Send the numeric Channel ID. Public and private channels are supported.\n\n"
+        "Add GarD as an administrator and grant Invite Users permission.",
+        reply_markup=back_keyboard("owner_main_channel")
+    )
+    await callback.answer()
+
+
+@dp.message(Flow.target_channel_id)
+async def target_channel_receive(message: Message, state: FSMContext):
+    if not is_owner(message.from_user.id):
+        return
+    try:
+        channel_id = int((message.text or "").strip())
+    except ValueError:
+        return await message.answer("Send a valid numeric Channel ID, for example -1001234567890.")
+    try:
+        chat = await db.current_bot(bot).get_chat(channel_id)
+        member = await db.current_bot(bot).get_chat_member(channel_id, db.current_bot(bot).id)
+    except Exception as exc:
+        log.info("Target channel validation failed for %s: %s", channel_id, exc)
+        return await message.answer("Channel not accessible. Check the ID and add GarD as an administrator.")
+    if member.status not in ("administrator", "creator"):
+        return await message.answer("GarD must be an administrator in this channel.")
+    if member.status == "administrator" and not member.can_invite_users:
+        return await message.answer("Grant GarD Invite Users permission, then try again.")
+    if not await db.is_channel_route_available(channel_id):
+        return await message.answer("This channel is already assigned to another workspace.")
+    ok, result = await db.add_target_channel(channel_id, chat.title or "Target Channel")
+    if not ok:
+        return await message.answer(result)
+    await state.clear()
+    await message.answer(
+        f"{result}\n\nChannel: {chat.title}\nID: {channel_id}\n"
+        "A private Join Request link will be generated separately for each user.",
+        reply_markup=main_channel_keyboard()
+    )
+
+
+@dp.callback_query(F.data == "target_view")
+async def target_view(callback: CallbackQuery):
+    if not is_owner(callback.from_user.id):
+        return await callback.answer("Access denied", show_alert=True)
+    channels = await db.get_target_channels()
+    text = "TARGET CHANNELS\n\n"
+    if not channels:
+        text += "No Target Channels configured."
+    else:
+        for channel in channels:
+            text += f"{channel['position']}. {channel['channel_name']}\nID: {channel['channel_id']}\n\n"
+    await callback.message.edit_text(text, reply_markup=main_channel_keyboard())
+    await callback.answer()
+
+
+@dp.callback_query(F.data == "target_remove")
+async def target_remove(callback: CallbackQuery):
+    if not is_owner(callback.from_user.id):
+        return await callback.answer("Access denied", show_alert=True)
+    channels = await db.get_target_channels()
+    if not channels:
+        return await callback.answer("No Target Channels configured.", show_alert=True)
+    rows = [
+        [InlineKeyboardButton(
+            text=f"{channel['position']}. {channel['channel_name']}"[:60],
+            callback_data=f"target_remove_select:{channel['channel_id']}"
+        )]
+        for channel in channels
+    ]
+    rows.append([InlineKeyboardButton(text="Back", callback_data="owner_main_channel")])
+    await callback.message.edit_text("REMOVE TARGET CHANNEL\n\nSelect a channel:", reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+    await callback.answer()
+
+
+@dp.callback_query(F.data.startswith("target_remove_select:"))
+async def target_remove_select(callback: CallbackQuery):
+    if not is_owner(callback.from_user.id):
+        return await callback.answer("Access denied", show_alert=True)
+    try:
+        channel_id = int(callback.data.rsplit(":", 1)[1])
+    except ValueError:
+        return await callback.answer("Invalid channel.", show_alert=True)
+    channel = await db.get_target_channel(channel_id)
+    if not channel:
+        return await callback.answer("Channel no longer exists.", show_alert=True)
+    rows = [[
+        InlineKeyboardButton(text="Confirm Remove", callback_data=f"target_remove_confirm:{channel_id}"),
+        InlineKeyboardButton(text="Cancel", callback_data="target_remove")
+    ]]
+    await callback.message.edit_text(
+        f"REMOVE TARGET CHANNEL?\n\n{channel['channel_name']}\n{channel_id}",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=rows)
+    )
+    await callback.answer()
+
+
+@dp.callback_query(F.data.startswith("target_remove_confirm:"))
+async def target_remove_confirm(callback: CallbackQuery):
+    if not is_owner(callback.from_user.id):
+        return await callback.answer("Access denied", show_alert=True)
+    try:
+        channel_id = int(callback.data.rsplit(":", 1)[1])
+    except ValueError:
+        return await callback.answer("Invalid channel.", show_alert=True)
+    channel = await db.get_target_channel(channel_id)
+    if not channel:
+        return await callback.answer("Channel no longer exists.", show_alert=True)
+    invite_rows = await db.get_target_invites_for_channel(channel_id)
+    revoke_failed = False
+    for item in invite_rows:
+        try:
+            await db.current_bot(bot).revoke_chat_invite_link(
+                chat_id=channel_id, invite_link=item["invite_link"]
+            )
+        except TelegramBadRequest as exc:
+            error = str(exc).lower()
+            if not any(term in error for term in (
+                "invite_hash_invalid", "invite link is invalid",
+                "invite link has expired", "already revoked"
+            )):
+                revoke_failed = True
+                log.warning("Target invite revoke failed for channel %s: %s", channel_id, exc)
+        except Exception:
+            revoke_failed = True
+            log.exception("Target invite revoke failed for channel %s", channel_id)
+    if revoke_failed:
+        return await callback.answer(
+            "Some user invite links could not be revoked. Channel was NOT removed; fix bot permissions and retry.",
+            show_alert=True
+        )
+    affected = set(await db.get_users_with_target_requests(channel_id))
+    affected.update(await db.get_users_with_target_invites(channel_id))
+    await db.remove_target_channel(channel_id)
+    for user_id in affected:
+        await render_user_post(user_id)
+    await callback.message.edit_text("Target Channel removed.", reply_markup=main_channel_keyboard())
+    await callback.answer("Removed.")
 
 
 @dp.callback_query(F.data == "ending_edit")
@@ -1202,6 +1379,8 @@ async def ending_save(message: Message, state: FSMContext):
         return await message.answer("Please send text only.")
     await db.save_ending_text(message.text)
     await state.clear()
+    for audience_user_id in await db.get_all_user_ids():
+        await render_user_post(audience_user_id)
     await message.answer("Outro saved.", reply_markup=ending_text_keyboard())
 
 
@@ -1244,6 +1423,8 @@ async def instructions_save(message: Message, state: FSMContext):
         )
 
     await db.save_instructions(message.text)
+    for audience_user_id in await db.get_all_user_ids():
+        await render_user_post(audience_user_id)
 
     await state.clear()
 
