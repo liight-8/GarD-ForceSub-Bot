@@ -1,0 +1,361 @@
+"""Link Rotate owner screens: mappings, intervals, pause/start, publishing."""
+
+from __future__ import annotations
+
+import json
+import logging
+from contextlib import suppress
+
+from aiogram import Router, F
+from aiogram.filters import StateFilter
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import State, StatesGroup
+from aiogram.types import CallbackQuery, Message
+
+from config import DEFAULT_JOIN_BUTTON_LABEL, INTERVAL_HOURS
+import vault.db as db
+from domain import as_utc, caption_too_long, compose_caption, is_album_event
+from vault.common import answer, is_owner, notify_owner, safe_delete, touch
+from vault.keyboards import (
+    alert_keyboard,
+    cap_decision_keyboard,
+    confirm_keyboard,
+    destination_choice_keyboard,
+    interval_grid,
+    link_rotate_home_keyboard,
+    mappings_keyboard,
+    retire_list_keyboard,
+)
+from vault.replacement import send_copy
+from vault.rotation import rotate_mapping
+from vault.texts import (
+    alert_settings_text,
+    cap_warning,
+    confirm_screen,
+    interval_label,
+    mapping_details,
+    mapping_title,
+    new_post_instructions,
+    owner_screen,
+    retire_confirm,
+)
+
+log = logging.getLogger("pv.link_rotate")
+router = Router()
+router.message.filter(lambda msg: is_owner(msg.from_user.id))
+router.callback_query.filter(lambda cb: is_owner(cb.from_user.id))
+
+
+class PublishFlow(StatesGroup):
+    content = State()
+    preview = State()
+    retires = State()
+
+
+def _channel_label(chat_id: int) -> str:
+    return str(chat_id)
+
+
+@router.callback_query(F.data == "pv:lr:mappings")
+async def show_mappings(callback: CallbackQuery) -> None:
+    mappings = await db.list_mappings()
+    body = "\n".join(f"#{m['id']}: {m['source_chat_id']} → {m['destination_chat_id']}" for m in mappings) or "No mappings yet. Add a Source and a Destination first."
+    await callback.message.edit_text(
+        owner_screen("Mappings", body, "Each mapping keeps its own link, interval and schedule."),
+        reply_markup=mappings_keyboard(mappings), parse_mode="HTML",
+    )
+    await answer(callback)
+
+
+@router.callback_query(F.data.startswith("pv:lr:map:"))
+async def show_mapping(callback: CallbackQuery) -> None:
+    mapping_id = int(callback.data.split(":")[3])
+    mapping = await db.get_mapping(mapping_id)
+    if not mapping:
+        await answer(callback, "Mapping not found.")
+        return
+    link_state = "link active" if mapping.get("current_active_invite_link") else "no active link"
+    await callback.message.edit_text(
+        owner_screen(
+            mapping_title(mapping),
+            f"{mapping_details(mapping)}\nLink: {link_state}\nRoute: rotation runs every {interval_label(mapping['interval_hours'])}.",
+            "Changing the interval resets the next run to now + interval.",
+        ),
+        reply_markup=interval_grid(mapping_id), parse_mode="HTML",
+    )
+    await answer(callback)
+
+
+@router.callback_query(F.data.startswith("pv:lr:int:"))
+async def change_interval(callback: CallbackQuery) -> None:
+    _, _, _, mapping_id, hours = callback.data.split(":")
+    hours = int(hours)
+    if hours not in INTERVAL_HOURS:
+        await answer(callback)
+        return
+    await db.set_mapping_interval(int(mapping_id), hours)
+    await answer(callback, f"Interval set to {hours} hours", True)
+    await show_mapping(callback)
+
+
+@router.callback_query(F.data.startswith("pv:lr:pause:"))
+async def toggle_pause(callback: CallbackQuery) -> None:
+    _, _, _, mapping_id, value = callback.data.split(":")
+    paused = bool(int(value))
+    await db.set_mapping_paused(int(mapping_id), paused, restart=not paused)
+    await answer(callback, "Paused" if paused else "Started (full interval from now)")
+    await show_mapping(callback)
+
+
+@router.callback_query(F.data.startswith("pv:lr:rotate:"))
+async def rotate_ask(callback: CallbackQuery) -> None:
+    mapping_id = int(callback.data.split(":")[3])
+    mapping = await db.get_mapping(mapping_id)
+    if not mapping:
+        await answer(callback, "Mapping not found.")
+        return
+    await callback.message.edit_text(
+        confirm_screen("Rotate now?", f"{mapping_details(mapping)}\n\nA new invite link will be created, all tracked buttons updated, then the old link revoked."),
+        reply_markup=confirm_keyboard(f"pv:lr:rotate_confirm:{mapping_id}", f"pv:lr:map:{mapping_id}"),
+        parse_mode="HTML",
+    )
+    await answer(callback)
+
+
+@router.callback_query(F.data.startswith("pv:lr:rotate_confirm:"))
+async def rotate_confirm(callback: CallbackQuery, bot) -> None:
+    mapping_id = int(callback.data.split(":")[3])
+    result = await rotate_mapping(bot, mapping_id)
+    await answer(callback, "Rotation started" if result == "done" else f"Rotation {result}")
+    await show_mapping(callback)
+
+
+@router.callback_query(F.data.startswith("pv:lr:alert"))
+async def alert_menu(callback: CallbackQuery) -> None:
+    template = await db.get_text("alert_template")
+    await callback.message.edit_text(
+        alert_settings_text(template),
+        reply_markup=alert_keyboard(), parse_mode="HTML",
+    )
+    await answer(callback)
+
+
+@router.callback_query(F.data == "pv:lr:newpost")
+async def new_post_start(callback: CallbackQuery, state: FSMContext) -> None:
+    mappings = [m for m in await db.list_mappings() if m.get("current_active_invite_link")]
+    if not mappings:
+        await answer(callback, "Add a Source and Destination first, with an active invite link.", True)
+        return
+    await state.set_state(PublishFlow.content)
+    await state.update_data(mapping_id=mappings[0]["id"])
+    await callback.message.edit_text(
+        owner_screen("New Post", new_post_instructions(), "Send one item now."),
+        reply_markup=confirm_keyboard("pv:lr:pickdest", "pv:lr:home"),
+        parse_mode="HTML",
+    )
+    await answer(callback)
+
+
+@router.callback_query(F.data == "pv:lr:pickdest")
+async def pick_destination(callback: CallbackQuery, state: FSMContext) -> None:
+    data = await state.get_data()
+    mapping = await db.get_mapping(data["mapping_id"])
+    destinations = await db.list_channels([mapping["destination_chat_id"]])
+    await callback.message.edit_text(
+        owner_screen("Choose destination", "Select where the post should be published."),
+        reply_markup=destination_choice_keyboard(destinations, mapping["id"]), parse_mode="HTML",
+    )
+    await answer(callback)
+
+
+@router.callback_query(F.data.startswith("pv:lr:dest:"))
+async def choose_destination(callback: CallbackQuery, state: FSMContext) -> None:
+    _, _, _, mapping_id, destination_id = callback.data.split(":")
+    await state.update_data(mapping_id=int(mapping_id), destination_id=int(destination_id))
+    await answer(callback, "Destination selected")
+    await callback.message.edit_text(
+        owner_screen("New Post", new_post_instructions(), "Send one item now."),
+        parse_mode="HTML",
+    )
+
+
+@router.message(StateFilter(PublishFlow.content), F.text | F.photo | F.video | F.document)
+async def receive_content(message: Message, state: FSMContext) -> None:
+    await touch(message)
+    if is_album_event(getattr(message, "media_group_id", None)):
+        await answer_for_album(message)
+        return
+    data = await state.get_data()
+    mapping_id = data.get("mapping_id")
+    destination_id = data.get("destination_id")
+    if not destination_id:
+        mapping = await db.get_mapping(mapping_id)
+        destination_id = mapping["destination_chat_id"]
+        await state.update_data(destination_id=destination_id)
+    content = _extract_content(message)
+    caption = message.caption or message.text or ""
+    entities = [
+        {"type": e.type, "offset": e.offset, "length": e.length}
+        for e in (message.caption_entities or message.entities or [])
+    ]
+    alert_block = await _active_alert_block(mapping_id)
+    final_caption = compose_caption(caption, alert_block)
+    label = await db.get_text("join_button_label") or DEFAULT_JOIN_BUTTON_LABEL
+    mapping = await db.get_mapping(mapping_id)
+    too_long = caption_too_long(final_caption, content["type"])
+    await state.set_state(PublishFlow.preview)
+    await state.update_data(content=content, caption=caption, entities=entities, alert_block=alert_block)
+    with suppress(Exception):
+        await message.delete()
+    warning = "\n\n⚠ Final caption exceeds Telegram's limit; shorten it before confirming." if too_long else ""
+    await message.answer(
+        owner_screen(
+            "Preview",
+            f"Type: <b>{content['type']}</b>\n\n{final_caption or '(no caption)'}{warning}\n\n"
+            f"Button: <b>{label}</b> → current active invite link",
+            "Preview matches the public copy. Confirm to publish.",
+        ),
+        parse_mode="HTML",
+        reply_markup=confirm_keyboard("pv:lr:publish_confirm", "pv:lr:home"),
+    )
+
+
+async def answer_for_album(message: Message) -> None:
+    await message.answer(
+        owner_screen("Albums are not supported", "Send exactly one text, photo, video or document item with an optional caption."),
+        parse_mode="HTML",
+    )
+
+
+def _extract_content(message: Message) -> dict:
+    if message.photo:
+        return {"type": "photo", "file_id": message.photo[-1].file_id}
+    if message.video:
+        return {"type": "video", "file_id": message.video.file_id}
+    if message.document:
+        return {"type": "document", "file_id": message.document.file_id}
+    if message.text:
+        return {"type": "text", "text": message.text}
+    return {}
+
+
+async def _active_alert_block(mapping_id: int) -> str | None:
+    row = await db.fetchrow(
+        """
+        SELECT alert_block FROM pv_link_posts
+        WHERE mapping_id = $1 AND alert_block IS NOT NULL
+        ORDER BY alert_uploaded_at DESC NULLS LAST LIMIT 1
+        """,
+        mapping_id,
+    )
+    return row["alert_block"] if row else None
+
+
+@router.callback_query(F.data == "pv:lr:publish_confirm", StateFilter(PublishFlow.preview))
+async def publish_confirm(callback: CallbackQuery, state: FSMContext, bot) -> None:
+    data = await state.get_data()
+    mapping_id, destination_id = data["mapping_id"], data["destination_id"]
+    count = await db.count_tracked(destination_id)
+    if count >= 20:
+        await state.set_state(PublishFlow.retires)
+        await callback.message.edit_text(
+            cap_warning(count),
+            reply_markup=cap_decision_keyboard(mapping_id), parse_mode="HTML",
+        )
+        await answer(callback)
+        return
+    await _finish_publish(bot, state, data, retire_id=None)
+    await answer(callback, "Published")
+    await callback.message.edit_text(
+        owner_screen("Published", "The post is live and tracked. Its JOIN CHANNEL button will be updated on every rotation."),
+        parse_mode="HTML", reply_markup=link_rotate_home_keyboard(),
+    )
+
+
+@router.callback_query(F.data.startswith("pv:lr:caplist:"))
+async def list_retire(callback: CallbackQuery, state: FSMContext) -> None:
+    mapping_id = int(callback.data.split(":")[3])
+    posts = await db.list_posts(mapping_id, ("active", "legacy"))
+    await callback.message.edit_text(
+        owner_screen("Retire one", "Choose the tracked post to retire before publishing the new one."),
+        reply_markup=retire_list_keyboard(posts, mapping_id), parse_mode="HTML",
+    )
+    await state.set_state(PublishFlow.retires)
+    await answer(callback)
+
+
+@router.callback_query(F.data.startswith("pv:lr:retire:"), StateFilter(PublishFlow.retires))
+async def retire_ask(callback: CallbackQuery, state: FSMContext) -> None:
+    _, _, _, mapping_id, post_id = callback.data.split(":")
+    await state.update_data(retire_id=int(post_id))
+    await callback.message.edit_text(
+        retire_confirm(int(post_id)),
+        reply_markup=confirm_keyboard(f"pv:lr:retire_confirm:{mapping_id}:{post_id}", "pv:lr:home"),
+        parse_mode="HTML",
+    )
+    await answer(callback)
+
+
+@router.callback_query(F.data.startswith("pv:lr:retire_confirm:"), StateFilter(PublishFlow.retires))
+async def retire_confirm_publish(callback: CallbackQuery, state: FSMContext, bot) -> None:
+    _, _, _, mapping_id, post_id = callback.data.split(":")
+    data = await state.get_data()
+    old = await db.get_post(int(post_id))
+    if not old:
+        await answer(callback, "That post is no longer tracked.")
+        return
+    deleted = await safe_delete(bot, old["destination_chat_id"], old["active_message_id"])
+    if not deleted:
+        await answer(callback, "Removal could not be confirmed. Publication aborted; all 20 entries remain.", True)
+        await callback.message.edit_text(
+            owner_screen("Publication aborted", "The selected old post could not be safely removed or neutralised. Nothing changed."),
+            parse_mode="HTML", reply_markup=link_rotate_home_keyboard(),
+        )
+        return
+    await db.mark_post_status(old["id"], old["version"], "retired")
+    data["retire_id"] = None
+    await _finish_publish(bot, state, data, retire_id=old["id"])
+    await state.clear()
+    await answer(callback, "Old post retired; new post published")
+    await callback.message.edit_text(
+        owner_screen("Published", "The old post was retired and the new post is tracked."),
+        parse_mode="HTML", reply_markup=link_rotate_home_keyboard(),
+    )
+
+
+async def _finish_publish(bot, state: FSMContext, data: dict, retire_id: int | None) -> None:
+    mapping = await db.get_mapping(data["mapping_id"])
+    if not mapping or not mapping.get("current_active_invite_link"):
+        # Recreate a link when the source was configured before the bot was set.
+        from vault.channel_setup import current_bot
+
+        active_bot = current_bot() or bot
+        try:
+            created = await active_bot.create_chat_invite_link(
+                chat_id=mapping["source_chat_id"], name="Private Vault active"
+            )
+            await db.execute(
+                "UPDATE pv_link_mappings SET current_active_invite_link = $2 WHERE id = $1",
+                mapping["id"], created.invite_link,
+            )
+            mapping["current_active_invite_link"] = created.invite_link
+        except Exception as exc:
+            await notify_owner(
+                bot,
+                f"<b>Publish failed</b>\n\nNo invite link for source <code>{mapping['source_chat_id']}</code>: {type(exc).__name__}",
+                fingerprint=f"publish|link|{mapping['id']}",
+            )
+            return
+    label = await db.get_text("join_button_label") or DEFAULT_JOIN_BUTTON_LABEL
+    caption = compose_caption(data["caption"], data["alert_block"])
+    sent = await send_copy(
+        bot, data["destination_id"], data["content"], caption,
+        mapping["current_active_invite_link"], label,
+    )
+    await db.create_post(
+        mapping["id"], data["destination_id"], sent.message_id,
+        json.dumps(data["content"]), data["content"]["type"],
+        data["caption"], json.dumps(data["entities"]), data["alert_block"],
+        published_at=as_utc(sent.date),
+    )
+    await state.clear()

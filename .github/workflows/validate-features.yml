@@ -1,0 +1,54 @@
+name: Validate Private - Vault
+
+on:
+  push:
+    branches:
+      - main
+      - feature/**
+      - fix/**
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    env:
+      BOT_TOKEN: 123456:TEST_TOKEN_FOR_CI_ONLY
+      OWNER_ID: "111111"
+      OWNER_IDS: "222222"
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/pv_test
+      DATABASE_SSL: disable
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: pv_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt
+          pip install pytest
+      - name: Compile all Python files
+        run: python -m compileall -q .
+      - name: Apply Supabase migration to test database
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/migrations/001_initial.sql
+      - name: Import application modules
+        run: python -c "import main, config, domain, vault.db, vault.common, vault.owner, vault.channel_setup, vault.link_rotate, vault.alert, vault.rotation, vault.replacement, vault.strict_entry, vault.request_approval, vault.statistics, vault.broadcast, vault.scheduler"
+      - name: Run unit and contract tests
+        run: pytest -q

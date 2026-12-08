@@ -1,0 +1,229 @@
+"""Inline keyboards: approved labels and compact callback payloads."""
+
+from __future__ import annotations
+
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, KeyboardButton, KeyboardButtonRequestChat, ReplyKeyboardMarkup
+
+
+def button(text: str, data: str) -> InlineKeyboardButton:
+    return InlineKeyboardButton(text=text, callback_data=data)
+
+
+def url_button(text: str, url: str) -> InlineKeyboardButton:
+    return InlineKeyboardButton(text=text, url=url)
+
+
+def markup(rows: list[list[InlineKeyboardButton]]) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def back(target: str = "pv:home") -> InlineKeyboardMarkup:
+    return markup([[button("Back", target)]])
+
+
+def owner_main_keyboard() -> InlineKeyboardMarkup:
+    return markup([
+        [button("Link Rotate", "pv:lr:home"), button("Strict Entry", "pv:se:home")],
+        [button("Request Approval", "pv:ra:home")],
+        [button("Statistics", "pv:st:home")],
+        [button("Broadcast", "pv:bc:home")],
+    ])
+
+
+def link_rotate_home_keyboard() -> InlineKeyboardMarkup:
+    return markup([
+        [button("Mappings", "pv:lr:mappings"), button("New Post", "pv:lr:newpost")],
+        [button("Alert Text", "pv:lr:alert")],
+        [button("Back", "pv:home")],
+    ])
+
+
+def mappings_keyboard(mappings: list[dict]) -> InlineKeyboardMarkup:
+    rows = [[button(f"Mapping #{m['id']}", f"pv:lr:map:{m['id']}")] for m in mappings]
+    rows.append([button("Add Source", "pv:ch:add:link_rotate:source"), button("Add Destination", "pv:ch:add:link_rotate:destination")])
+    rows.append([button("Back", "pv:lr:home")])
+    return markup(rows)
+
+
+_INTERVAL_ROWS = [(4, "4 Hours"), (6, "6 Hours"), (8, "8 Hours"), (10, "10 Hours"), (12, "12 Hours"), (24, "24 Hours")]
+
+
+def mapping_keyboard(m: dict) -> InlineKeyboardMarkup:
+    rows = interval_grid(m["id"]).inline_keyboard[:-1]
+    rows.append([
+        button("Start" if m["paused"] else "Pause", f"pv:lr:pause:{m['id']}:{0 if m['paused'] else 1}"),
+        button("Rotate Now", f"pv:lr:rotate:{m['id']}"),
+    ])
+    rows.append([button("Back", "pv:lr:mappings")])
+    return markup(rows)
+
+
+def interval_grid(mapping_id: int) -> InlineKeyboardMarkup:
+    rows = [[button(label, f"pv:lr:int:{mapping_id}:{hours}") for hours, label in _INTERVAL_ROWS[:3]],
+            [button(label, f"pv:lr:int:{mapping_id}:{hours}") for hours, label in _INTERVAL_ROWS[3:]]]
+    rows.append([button("Back", f"pv:lr:map:{mapping_id}")])
+    return markup(rows)
+
+
+def confirm_keyboard(yes: str, no: str = "pv:home") -> InlineKeyboardMarkup:
+    return markup([[button("Confirm", yes), button("Cancel", no)]])
+
+
+def destination_choice_keyboard(destinations: list[dict], mapping_id: int) -> InlineKeyboardMarkup:
+    rows = [[button(d["title"] or str(d["chat_id"]), f"pv:lr:dest:{mapping_id}:{d['chat_id']}")] for d in destinations]
+    rows.append([button("Cancel", "pv:lr:home")])
+    return markup(rows)
+
+
+def cap_decision_keyboard(mapping_id: int) -> InlineKeyboardMarkup:
+    return markup([
+        [button("Cancel New Post", "pv:lr:home")],
+        [button("Retire Existing", f"pv:lr:caplist:{mapping_id}")],
+    ])
+
+
+def retire_list_keyboard(posts: list[dict], mapping_id: int) -> InlineKeyboardMarkup:
+    rows = [[button(f"Post #{p['id']} ({p['active_message_id']})", f"pv:lr:retire:{mapping_id}:{p['id']}")] for p in posts]
+    rows.append([button("Cancel", "pv:lr:home")])
+    return markup(rows)
+
+
+def alert_keyboard() -> InlineKeyboardMarkup:
+    return markup([
+        [button("Edit", "pv:lr:alert:edit"), button("Preview", "pv:lr:alert:preview")],
+        [button("Reset to Default", "pv:lr:alert:reset")],
+        [button("Back", "pv:lr:home")],
+    ])
+
+
+def strict_entry_home_keyboard() -> InlineKeyboardMarkup:
+    return markup([
+        [button("Add Channel", "pv:ch:add:strict_entry:backup"), button("Add Target", "pv:ch:add:strict_entry:target")],
+        [button("View", "pv:se:view"), button("Remove", "pv:se:remove")],
+        [button("Texts", "pv:se:texts")],
+        [button("Back", "pv:home")],
+    ])
+
+
+def section_keyboard(feature: str) -> InlineKeyboardMarkup:
+    if feature == "strict_entry":
+        return markup([
+            [button("Backup", "pv:ch:add:strict_entry:backup"), button("Target", "pv:ch:add:strict_entry:target")],
+        ])
+    return markup([[button("Continue", f"pv:ch:add:{feature}:default")]])
+
+
+def channel_remove_keyboard(feature: str, channels: list[dict]) -> InlineKeyboardMarkup:
+    rows = [[button(c["title"] or str(c["chat_id"]), f"pv:ch:remove:{feature}:{c['chat_id']}")] for c in channels]
+    rows.append([button("Back", f"pv:{feature[:2]}:home")])
+    return markup(rows)
+
+
+def channel_picker(request_id: int, label: str = "Choose Channel") -> ReplyKeyboardMarkup:
+    """Telegram channel picker (KeyboardButtonRequestChat)."""
+    return ReplyKeyboardMarkup(
+        keyboard=[[KeyboardButton(
+            text=label,
+            request_chat=KeyboardButtonRequestChat(
+                request_id=request_id,
+                chat_is_channel=True,
+                bot_is_member=True,
+            ),
+        )]],
+        resize_keyboard=True,
+        one_time_keyboard=True,
+    )
+
+
+def texts_keyboard(feature: str, keys: list[str]) -> InlineKeyboardMarkup:
+    rows = [[button(key.replace("_", " ").title(), f"pv:txt:{feature}:{key}")] for key in keys]
+    rows.append([button("Back", "pv:home")])
+    return markup(rows)
+
+
+def text_editor_keyboard(feature: str, key: str) -> InlineKeyboardMarkup:
+    return markup([
+        [button("Edit", f"pv:txt:edit:{feature}:{key}"), button("Preview", f"pv:txt:preview:{feature}:{key}")],
+        [button("Reset to Default", f"pv:txt:reset:{feature}:{key}")],
+        [button("Back", f"pv:txt:back:{feature}")],
+    ])
+
+
+def request_approval_home_keyboard() -> InlineKeyboardMarkup:
+    return markup([
+        [button("Add Channel", "pv:ch:add:request_approval:default"), button("View", "pv:ra:view")],
+        [button("Remove", "pv:ra:remove"), button("Welcome Text", "pv:txt:back:request_approval")],
+        [button("Back", "pv:home")],
+    ])
+
+
+def statistics_keyboard(page: int, total_pages: int) -> InlineKeyboardMarkup:
+    rows = []
+    if page > 1:
+        rows.append([button("Previous", f"pv:st:users:{page-1}")])
+    if page < total_pages:
+        rows.append([button("Next", f"pv:st:users:{page+1}")])
+    rows.extend([
+        [button("Search", "pv:st:search"), button("CSV", "pv:st:csv")],
+        [button("Back", "pv:home")],
+    ])
+    return markup(rows)
+
+
+def user_rows_keyboard(rows: list[dict], page: int, pages: int = 1) -> InlineKeyboardMarkup:
+    rows_kb = [[button(f"{r['first_name'] or 'User'} · {r['user_id']}", f"pv:st:user:{r['user_id']}:{page}")] for r in rows]
+    nav = []
+    if page > 1:
+        nav.append(button("Previous", f"pv:st:users:{page-1}"))
+    if page < pages:
+        nav.append(button("Next", f"pv:st:users:{page+1}"))
+    if nav:
+        rows_kb.append(nav)
+    rows_kb.append([button("Back", "pv:home")])
+    return markup(rows_kb)
+
+
+def profile_keyboard(user_id: int, page: int) -> InlineKeyboardMarkup:
+    return markup([
+        [url_button("Open Profile", f"tg://user?id={user_id}")],
+        [button("Back", f"pv:st:users:{page}")],
+    ])
+
+
+def broadcast_home_keyboard() -> InlineKeyboardMarkup:
+    return markup([
+        [button("New Broadcast", "pv:bc:new"), button("Status", "pv:bc:status")],
+        [button("History", "pv:bc:history")],
+        [button("Back", "pv:home")],
+    ])
+
+
+def broadcast_confirm_keyboard() -> InlineKeyboardMarkup:
+    return markup([[button("Confirm", "pv:bc:confirm"), button("Cancel", "pv:bc:cancel")]])
+
+
+def cancel_keyboard(data: str = "pv:bc:cancel") -> InlineKeyboardMarkup:
+    return markup([[button("Cancel", data)]])
+
+
+def strict_user_keyboard(backups: list[dict], targets: list[dict], done: dict[int, bool]) -> InlineKeyboardMarkup:
+    rows = []
+    for channel in backups:
+        chat_id = channel["chat_id"]
+        rows.append([button(
+            ("✓ Done" if done.get(chat_id) else channel["title"] or str(chat_id)),
+            "pv:se:tick" if done.get(chat_id) else f"pv:se:info:{chat_id}",
+        )])
+    rows.append([button("CHECK", "pv:se:check")])
+    for channel in targets:
+        if not backups or all(done.get(c["chat_id"], True) for c in backups):
+            rows.append([button(channel["title"] or str(channel["chat_id"]), f"pv:se:target:{channel['chat_id']}")])
+    return markup(rows)
+
+
+def feature_add_offer(feature: str, chat_id: int) -> InlineKeyboardMarkup:
+    return markup([[button("Add to feature", f"pv:ch:offer:{feature}:{chat_id}"), button("Ignore", "pv:ch:ignore")]])
+
+
+def remove_confirm_keyboard(feature: str, chat_id: int) -> InlineKeyboardMarkup:
+    return confirm_keyboard(f"pv:ch:remove_confirm:{feature}:{chat_id}", "pv:home")

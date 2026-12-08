@@ -1,0 +1,23 @@
+name: Private - Vault Keep Alive
+
+# Render Free can sleep. This is an optional wake-up helper, not a required
+# dependency: set the KEEPALIVE_URL repository variable to the /health URL.
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+jobs:
+  keep-alive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Ping Private - Vault (if configured)
+        env:
+          KEEPALIVE_URL: ${{ vars.KEEPALIVE_URL }}
+        run: |
+          if [ -z "$KEEPALIVE_URL" ]; then
+            echo "KEEPALIVE_URL not set; skipping optional wake-up ping."
+            exit 0
+          fi
+          curl --fail --silent --show-error --max-time 60 "$KEEPALIVE_URL"

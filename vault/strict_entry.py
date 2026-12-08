@@ -1,0 +1,257 @@
+"""Strict Entry: Backup/Target setup and the single-message user flow."""
+
+from __future__ import annotations
+
+import logging
+from contextlib import suppress
+
+from aiogram import Router, F
+from aiogram.filters import CommandStart
+from aiogram.types import CallbackQuery, ChatMemberUpdated, Message
+
+from config import INVITE_TTL
+import vault.db as db
+from domain import utcnow
+from vault.common import answer, is_owner, notify_owner, safe_delete, touch
+from vault.keyboards import strict_user_keyboard
+from vault.texts import owner_screen, strict_user_screen
+
+log = logging.getLogger("pv.strict")
+setup_router = Router()
+setup_router.callback_query.filter(lambda cb: is_owner(cb.from_user.id))
+user_router = Router()
+user_router.message.filter(lambda msg: not is_owner(msg.from_user.id))
+user_router.callback_query.filter(lambda cb: not is_owner(cb.from_user.id))
+
+
+def member_is_present(member) -> bool:
+    if member.status in ("member", "administrator", "creator"):
+        return True
+    return member.status == "restricted" and bool(getattr(member, "is_member", False))
+
+
+@setup_router.callback_query(F.data.in_(["pv:se:view", "pv:se:remove"]))
+async def strict_manage(callback: CallbackQuery) -> None:
+    channels = await db.list_feature_channels("strict_entry")
+    if callback.data.endswith("view"):
+        lines = [f"<b>{c['section']}</b>: {c['title']} (<code>{c['chat_id']}</code>)" for c in channels]
+        body = "\n".join(lines) or "No channels configured."
+        await callback.message.edit_text(
+            owner_screen("Strict Entry channels", body), parse_mode="HTML"
+        )
+    else:
+        from vault.keyboards import channel_remove_keyboard
+
+        await callback.message.edit_text(
+            owner_screen("Remove channel", "Select a channel. Other features keep their own lists."),
+            reply_markup=channel_remove_keyboard("strict_entry", channels), parse_mode="HTML",
+        )
+    await answer(callback)
+
+
+@user_router.message(CommandStart())
+async def strict_start(message: Message, bot) -> None:
+    await db.save_user(message.from_user.id, message.from_user.first_name or "", message.from_user.username)
+    previous = await db.get_user_screen(message.from_user.id)
+    if previous:
+        await safe_delete(bot, previous["chat_id"], previous["message_id"])
+    await render_user_screen(bot, message.from_user.id, message.chat.id, new=True)
+    # Incoming updates also give Render Free a chance to run overdue DB jobs.
+    from vault.scheduler import check_due_on_update
+
+    await check_due_on_update(bot)
+
+
+async def live_done(bot, user_id: int, backups: list[dict]) -> tuple[dict[int, bool], bool]:
+    """Live membership check; temporary API errors never permanently block."""
+    done: dict[int, bool] = {}
+    temporary = False
+    for channel in backups:
+        chat_id = channel["chat_id"]
+        pending = await db.get_pending_request(user_id, chat_id)
+        if pending and pending["status"] == "pending":
+            done[chat_id] = True  # pending join request counts as Done for join-request backups
+            continue
+        try:
+            member = await bot.get_chat_member(chat_id, user_id)
+            done[chat_id] = member_is_present(member)
+            if done[chat_id] and pending:
+                await db.delete_pending_request(user_id, chat_id)
+        except Exception as exc:
+            log.info("Membership check failed for %s in %s: %s", user_id, chat_id, exc)
+            temporary = True
+            done[chat_id] = False
+    return done, temporary
+
+
+async def render_user_screen(bot, user_id: int, chat_id: int, new: bool = False) -> None:
+    backups = await db.list_feature_channels("strict_entry", "backup")
+    targets = await db.list_feature_channels("strict_entry", "target")
+    if not backups and not targets:
+        text = await db.get_text("strict_no_channel")
+        if new:
+            sent = await bot.send_message(chat_id, text)
+        else:
+            sent = None
+        if sent:
+            await db.save_user_screen(user_id, chat_id, sent.message_id)
+        return
+    done, temporary = await live_done(bot, user_id, backups)
+    if targets and not backups:
+        # No Backup channels: Target links and welcome are shown immediately.
+        await _grant_targets(bot, user_id, chat_id, backups)
+    context = await db.get_text("strict_context")
+    if temporary:
+        context += "\n\nVerification is temporarily unavailable. Press CHECK to try again."
+    text = strict_user_screen(context, backups, targets, done)
+    keyboard = strict_user_keyboard(backups, targets, done)
+    previous = await db.get_user_screen(user_id)
+    if previous and not new:
+        with suppress(Exception):
+            await bot.edit_message_text(
+                chat_id=previous["chat_id"], message_id=previous["message_id"],
+                text=text, reply_markup=keyboard, disable_web_page_preview=True,
+            )
+        return
+    if previous:
+        await safe_delete(bot, previous["chat_id"], previous["message_id"])
+    sent = await bot.send_message(chat_id, text, reply_markup=keyboard, disable_web_page_preview=True)
+    await db.save_user_screen(user_id, chat_id, sent.message_id)
+
+
+@user_router.callback_query(F.data == "pv:se:check")
+async def check_callback(callback: CallbackQuery, bot) -> None:
+    await touch(callback.message)
+    backups = await db.list_feature_channels("strict_entry", "backup")
+    done, temporary = await live_done(bot, callback.from_user.id, backups)
+    if all(done.values()) and not temporary and backups:
+        await _grant_targets(bot, callback.from_user.id, callback.message.chat.id, backups)
+    await render_user_screen(bot, callback.from_user.id, callback.message.chat.id)
+    await answer(callback, "Checked" if not temporary else "Please retry in a moment")
+
+
+async def _grant_targets(bot, user_id: int, chat_id: int, backups: list[dict]) -> None:
+    targets = await db.list_feature_channels("strict_entry", "target")
+    for target in targets:
+        if target.get("public_link"):
+            continue  # Public Target uses its public link; no invite creation.
+        try:
+            existing = await db.get_user_invite(user_id, target["chat_id"])
+            if existing and existing["status"] == "failed":
+                # A previous revocation failed after a confirmed join: retry it.
+                with suppress(Exception):
+                    await bot.revoke_chat_invite_link(
+                        chat_id=target["chat_id"], invite_link=existing["invite_link"]
+                    )
+                    await db.set_invite_status(user_id, target["chat_id"], "used")
+                existing = await db.get_user_invite(user_id, target["chat_id"])
+            active = (
+                existing and existing["status"] == "active"
+                and (not existing.get("expires_at") or existing["expires_at"] > utcnow())
+            )
+            if active:
+                continue
+            link = await bot.create_chat_invite_link(
+                chat_id=target["chat_id"],
+                member_limit=1,
+                expire_date=utcnow() + INVITE_TTL,
+                name=f"PV {user_id}",
+            )
+            await db.save_user_invite(user_id, target["chat_id"], link.invite_link, utcnow() + INVITE_TTL)
+        except Exception as exc:
+            log.warning("Private target invite failed for %s: %s", user_id, exc)
+    if not await db.welcome_sent(user_id):
+        await db.mark_welcome_sent(user_id)
+        with suppress(Exception):
+            await bot.send_message(user_id, await db.get_text("strict_welcome"))
+
+
+@user_router.callback_query(F.data.startswith("pv:se:target:"))
+async def target_link(callback: CallbackQuery, bot) -> None:
+    chat_id = int(callback.data.split(":")[3])
+    target = await db.get_channel(chat_id)
+    if not target:
+        await answer(callback, "Target is no longer configured.", True)
+        return
+    url = target.get("public_link")
+    if not url:
+        invite = await db.get_user_invite(callback.from_user.id, chat_id)
+        if invite and invite["status"] == "active":
+            url = invite["invite_link"]
+        else:
+            await _grant_targets(bot, callback.from_user.id, callback.message.chat.id,
+                                 await db.list_feature_channels("strict_entry", "backup"))
+            invite = await db.get_user_invite(callback.from_user.id, chat_id)
+            url = invite["invite_link"] if invite else None
+    if not url:
+        await answer(callback, "Link is temporarily unavailable. Press CHECK to retry.", True)
+        return
+    from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
+
+    await bot.send_message(
+        callback.from_user.id, "Your Target link (valid for 10 minutes):",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="OPEN TARGET", url=url)]
+        ]),
+    )
+    await answer(callback, "Link sent")
+
+
+@user_router.callback_query(F.data.startswith("pv:se:info:"))
+async def backup_info(callback: CallbackQuery) -> None:
+    channel = await db.get_channel(int(callback.data.split(":")[3]))
+    await answer(callback, channel["title"] if channel else "Channel is no longer configured.")
+
+
+@user_router.callback_query(F.data == "pv:se:tick")
+async def backup_done(callback: CallbackQuery) -> None:
+    await answer(callback, "Already completed.")
+
+
+@user_router.chat_join_request()
+async def join_request(update, bot) -> None:
+    """Temporary pending state only; no permanent join history is stored."""
+    request = update.join_request
+    if await db.is_feature_channel("strict_entry", request.chat.id, "backup"):
+        await db.save_pending_request(
+            request.from_user.id, request.chat.id, "pending",
+            utcnow() + __import__("datetime").timedelta(hours=24),
+        )
+        with suppress(Exception):
+            await render_user_screen(bot, request.from_user.id, request.from_user.id)
+    # Request Approval handles its own channels separately.
+    from vault.request_approval import handle_join_request
+
+    if await db.is_feature_channel("request_approval", request.chat.id):
+        await handle_join_request(bot, request)
+        from vault.scheduler import check_due_on_update
+
+        await check_due_on_update(bot)
+
+
+@user_router.chat_member()
+async def user_membership_changed(update: ChatMemberUpdated, bot) -> None:
+    user_id = update.from_user.id
+    chat_id = update.chat.id
+    if not member_is_present(update.new_chat_member):
+        return
+    pending = await db.get_pending_request(user_id, chat_id)
+    if pending:
+        await db.delete_pending_request(user_id, chat_id)
+    invite = await db.get_user_invite(user_id, chat_id)
+    if invite and invite["status"] == "active":
+        try:
+            await bot.revoke_chat_invite_link(chat_id=chat_id, invite_link=invite["invite_link"])
+            await db.set_invite_status(user_id, chat_id, "used")
+        except Exception as exc:
+            # Never report a revocation that did not happen; retry safely later.
+            await db.set_invite_status(user_id, chat_id, "failed")
+            await notify_owner(
+                bot,
+                "<b>Invite revocation failed</b>\n\n"
+                f"User <code>{user_id}</code> joined target <code>{chat_id}</code> but "
+                f"{type(exc).__name__} prevented revocation. Retrying on next CHECK.",
+                fingerprint=f"invite|revoke|{user_id}|{chat_id}",
+            )
+    with suppress(Exception):
+        await render_user_screen(bot, user_id, user_id)

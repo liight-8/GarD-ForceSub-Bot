@@ -1,0 +1,215 @@
+"""Safe post replacement: alert repost and 47-hour refresh share this path.
+
+Sequence (§5.4): DB lease → re-read latest state → send new copy with current
+link → persist new message ID → CAS-commit pointer/deadline → delete old copy →
+release lease.  The only working copy is never deleted before confirmation.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import uuid
+from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
+
+from config import LOCK_TTL_SECONDS
+import vault.db as db
+from domain import (
+    as_utc,
+    compose_caption,
+    deployment_obsolete,
+    may_commit_replacement,
+    next_refresh_at,
+    retry_after_seconds,
+    send_attempts_exhausted,
+    utcnow,
+)
+from vault.common import notify_owner, safe_delete, telegram_error_code
+
+log = logging.getLogger("pv.replacement")
+
+
+def _label_markup(label: str, url: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=label, url=url)]])
+
+
+async def send_copy(bot, destination_chat_id: int, content: dict, caption: str,
+                    invite_url: str, label: str):
+    """Publish one fresh copy.  Albums are not used in this product."""
+    markup = _label_markup(label or "JOIN CHANNEL", invite_url)
+    media_type = content.get("type", "text")
+    file_id = content.get("file_id")
+    if media_type == "text":
+        return await bot.send_message(
+            destination_chat_id, caption or content.get("text", ""),
+            reply_markup=markup, disable_web_page_preview=True,
+        )
+    if media_type == "photo":
+        return await bot.send_photo(destination_chat_id, file_id, caption=caption or None, reply_markup=markup)
+    if media_type == "video":
+        return await bot.send_video(destination_chat_id, file_id, caption=caption or None, reply_markup=markup)
+    if media_type == "document":
+        return await bot.send_document(destination_chat_id, file_id, caption=caption or None, reply_markup=markup)
+    if media_type == "sticker":
+        return await bot.send_sticker(destination_chat_id, file_id, reply_markup=markup)
+    raise ValueError(f"Unsupported media type for tracked post: {media_type}")
+
+
+async def start_replacement(bot, post_id: int, operation_type: str) -> str:
+    """Return a terminal/deferred status string for the caller."""
+    post = await db.get_post(post_id)
+    if not post or post["status"] not in ("active", "legacy"):
+        return "skipped"
+    if await db.has_active_replacement(post_id):
+        return "deferred"
+
+    owner = uuid.uuid4().hex
+    op = await db.create_replacement(
+        owner, post_id, post["mapping_id"], operation_type,
+        post["active_message_id"], post["version"], post.get("invite_link_version", 0) or 0,
+    )
+    lock_key = f"post:{post_id}"
+    if not await db.try_lock(lock_key, owner, LOCK_TTL_SECONDS):
+        await db.mark_replacement(owner, "superseded", last_error_code="LOCK_HELD")
+        return "deferred"
+
+    try:
+        await db.mark_replacement(owner, "running", started_at=utcnow())
+        latest = await db.get_post(post_id)
+        if not latest or not may_commit_replacement(op["expected_post_version"], latest["version"]):
+            await db.mark_replacement(owner, "superseded", last_error_code="VERSION_CHANGED")
+            return "superseded"
+        if deployment_obsolete(latest["active_message_id"], op["old_message_id"]):
+            await db.mark_replacement(owner, "superseded", last_error_code="OLD_COPY_NOT_ACTIVE")
+            return "superseded"
+
+        mapping = await db.get_mapping(latest["mapping_id"])
+        link = mapping.get("current_active_invite_link") if mapping else None
+        if not link:
+            await db.mark_replacement(owner, "failed", last_error_code="NO_ACTIVE_LINK")
+            await notify_owner(
+                bot,
+                "<b>Replacement failed</b>\n\nNo active invite link for mapping "
+                f"{latest['mapping_id']}. The existing copy was kept.",
+                fingerprint=f"replace|nolink|{post_id}",
+            )
+            return "failed"
+
+        label = await db.get_text("join_button_label") or "JOIN CHANNEL"
+        caption = compose_caption(latest["owner_caption"], latest.get("alert_block"))
+        raw_content = latest.get("content") or {}
+        content = json.loads(raw_content) if isinstance(raw_content, str) else raw_content
+        try:
+            sent = await send_copy(
+                bot, latest["destination_chat_id"], content, caption, link, label,
+            )
+        except Exception as exc:
+            attempts = int(op.get("retry_count") or 0) + 1
+            code = telegram_error_code(exc)
+            await db.mark_replacement(
+                owner, "failed", retry_count=attempts, last_error_code=code,
+            )
+            if not send_attempts_exhausted(attempts):
+                # Keep the old copy; the scheduler retries via due_posts.  The
+                # failed operation is closed so no duplicate send can occur.
+                await db.mark_replacement(owner, "superseded", retry_count=attempts, last_error_code=f"RETRY:{code}")
+                await db.execute(
+                    """
+                    UPDATE pv_link_posts SET next_refresh_at = NOW() + ($2 * INTERVAL '1 second')
+                    WHERE id = $1 AND status IN ('active','legacy')
+                    """,
+                    post_id, max(30, int(retry_after_seconds(exc) or 2 ** attempts)),
+                )
+            await notify_owner(
+                bot,
+                "<b>Replacement send failed</b>\n\n"
+                f"Post #{post_id}: {code}. The working copy was kept and the job will retry.",
+                fingerprint=f"replace|send|{post_id}|{code}",
+            )
+            return "failed"
+
+        published_at = as_utc(sent.date)
+        await db.mark_replacement(
+            owner, "sent", new_message_id=sent.message_id,
+            sent_at=published_at, retry_count=int(op.get("retry_count") or 0),
+        )
+        result = await db.execute(
+            """
+            UPDATE pv_link_posts
+            SET active_message_id = $3, version = version + 1,
+                published_at = $4, next_refresh_at = $5, updated_at = NOW()
+            WHERE id = $1 AND version = $2
+            """,
+            post_id, op["expected_post_version"], sent.message_id,
+            published_at, next_refresh_at(published_at),
+        )
+        if "UPDATE 1" not in result:
+            await db.mark_replacement(owner, "superseded", last_error_code="COMMIT_CAS_FAILED")
+            with __import__("contextlib").suppress(Exception):
+                await safe_delete(bot, latest["destination_chat_id"], sent.message_id)
+            return "superseded"
+
+        await db.mark_replacement(owner, "committed", committed_at=utcnow())
+        # A new copy invalidates any queued alert repost / old refresh job.
+        await db.supersede_alert_jobs(post_id)
+
+        deleted = await safe_delete(bot, latest["destination_chat_id"], op["old_message_id"])
+        if not deleted:
+            await db.execute(
+                """
+                UPDATE pv_link_posts SET status = 'legacy', updated_at = NOW()
+                WHERE id = $1 AND status = 'active'
+                """,
+                post_id,
+            )
+            await notify_owner(
+                bot,
+                "<b>Old copy kept as legacy</b>\n\n"
+                f"Post #{post_id}: Telegram refused deletion (48-hour limit or inaccessible). "
+                "Its button is still updated on rotation.",
+                fingerprint=f"legacy|{post_id}|{op['old_message_id']}",
+            )
+        await db.mark_replacement(owner, "done")
+        return "done"
+    except Exception as exc:
+        log.exception("Replacement %s crashed", owner)
+        code = telegram_error_code(exc)
+        await db.mark_replacement(owner, "failed", last_error_code=code)
+        await notify_owner(
+            bot,
+            f"<b>Replacement error</b>\n\nPost #{post_id}: {code}. Existing copy was kept.",
+            fingerprint=f"replace|error|{post_id}|{code}",
+        )
+        return "failed"
+    finally:
+        await db.release_lock(lock_key, owner)
+
+
+async def reconcile_after_restart(bot) -> None:
+    """Resolve operations interrupted between Telegram send and DB commit."""
+    for op in await db.unfinished_replacements():
+        post = await db.get_post(op["post_id"])
+        if not post:
+            await db.mark_replacement(op["operation_id"], "superseded", last_error_code="POST_GONE")
+            continue
+        if op["status"] in ("sent", "committed") and op.get("new_message_id"):
+            # Telegram accepted a send; the DB pointer may be older.  Re-read
+            # state and only commit if this operation still owns the active copy.
+            if may_commit_replacement(op["expected_post_version"], post["version"]) and \
+                    post["active_message_id"] == op["old_message_id"]:
+                published_at = as_utc(op.get("sent_at") or utcnow())
+                await db.execute(
+                    """
+                    UPDATE pv_link_posts SET active_message_id = $3, version = version + 1,
+                        published_at = $4, next_refresh_at = $5, updated_at = NOW()
+                    WHERE id = $1 AND version = $2
+                    """,
+                    op["post_id"], op["expected_post_version"], op["new_message_id"],
+                    published_at, next_refresh_at(published_at),
+                )
+                await db.mark_replacement(op["operation_id"], "done", committed_at=utcnow())
+            else:
+                await db.mark_replacement(op["operation_id"], "superseded", last_error_code="RECONCILE_VERSION")
+        elif op["status"] in ("pending", "running"):
+            # No send confirmed: safe to retry through the normal path.
+            await db.mark_replacement(op["operation_id"], "failed", last_error_code="RESTART_RETRY")
