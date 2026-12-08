@@ -274,7 +274,7 @@ async def render_user_post(user_id):
             target_lines.append(f"TARGET {channel['position']} | Pending...")
             target_pending.append(channel)
 
-    if target_channels and not target_pending:
+    if target_channels and not target_pending and not backup_pending:
         await safe_edit(target_message[0], target_message[1], outro, None)
         return
 
