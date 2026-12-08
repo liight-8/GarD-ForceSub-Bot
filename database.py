@@ -792,6 +792,68 @@ async def get_instructions():
         return await c.fetchval("SELECT value FROM gard_settings WHERE key='instructions'") or ""
 
 
+async def save_channel_instructions(value):
+    async with acquire() as c:
+        await c.execute("""
+            INSERT INTO gard_settings(key, value) VALUES('channel_instructions', $1)
+            ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value
+        """, value)
+
+
+async def get_channel_instructions():
+    async with acquire() as c:
+        return await c.fetchval("SELECT value FROM gard_settings WHERE key='channel_instructions'") or ""
+
+
+_OWNER_TEXT_MODES = {"instructions", "channel_instructions", "strict_outro", "request_approval_outro"}
+
+
+async def set_owner_text_input(user_id, mode):
+    mode = str(mode)
+    if mode not in _OWNER_TEXT_MODES:
+        raise ValueError("Unknown owner text input mode.")
+    async with acquire() as c:
+        await c.execute("""
+            INSERT INTO gard_settings(key, value) VALUES($1, $2)
+            ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value
+        """, f"owner_text_input:{int(user_id)}", mode)
+
+
+async def get_owner_text_input(user_id):
+    async with acquire() as c:
+        value = await c.fetchval("SELECT value FROM gard_settings WHERE key=$1", f"owner_text_input:{int(user_id)}")
+        return value if value in _OWNER_TEXT_MODES else None
+
+
+async def clear_owner_text_input(user_id):
+    async with acquire() as c:
+        await c.execute("DELETE FROM gard_settings WHERE key=$1", f"owner_text_input:{int(user_id)}")
+
+
+async def save_owner_text_draft(user_id, mode, value):
+    if str(mode) not in _OWNER_TEXT_MODES:
+        raise ValueError("Unknown owner text draft mode.")
+    async with acquire() as c:
+        await c.execute("""
+            INSERT INTO gard_settings(key, value) VALUES($1, $2)
+            ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value
+        """, f"owner_text_draft:{int(user_id)}:{mode}", str(value))
+
+
+async def get_owner_text_draft(user_id, mode):
+    if str(mode) not in _OWNER_TEXT_MODES:
+        return None
+    async with acquire() as c:
+        return await c.fetchval("SELECT value FROM gard_settings WHERE key=$1", f"owner_text_draft:{int(user_id)}:{mode}")
+
+
+async def clear_owner_text_draft(user_id, mode):
+    if str(mode) not in _OWNER_TEXT_MODES:
+        return
+    async with acquire() as c:
+        await c.execute("DELETE FROM gard_settings WHERE key=$1", f"owner_text_draft:{int(user_id)}:{mode}")
+
+
 _NOTIFY_KEYS = {"hourly_post": "hourly_post_notify", "link_rotate": "link_rotate_notify"}
 
 
@@ -1067,6 +1129,19 @@ async def save_ending_text(value):
 async def get_ending_text():
     async with acquire() as c:
         return await c.fetchval("SELECT value FROM gard_settings WHERE key='ending_text'") or "Thanks for visiting!\n\nStay tuned for more updates.\n/start"
+
+
+async def save_request_approval_outro(value):
+    async with acquire() as c:
+        await c.execute("""
+            INSERT INTO gard_settings(key, value) VALUES('request_approval_outro', $1)
+            ON CONFLICT(key) DO UPDATE SET value=EXCLUDED.value
+        """, value)
+
+
+async def get_request_approval_outro():
+    async with acquire() as c:
+        return await c.fetchval("SELECT value FROM gard_settings WHERE key='request_approval_outro'") or ""
 
 
 # USER MANAGEMENT, GROWTH ANALYTICS, AND BROADCAST SCHEDULING
