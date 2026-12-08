@@ -405,7 +405,6 @@ async def force_done_callback(callback: CallbackQuery):
     await callback.answer("Already completed.")
 
 
-@dp.chat_join_request()
 async def approve_pending_target_requests(user_id):
     """Approve this user's Target requests only after all Backup requirements pass."""
     if not await user_meets_force_conditions(user_id):
