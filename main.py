@@ -1625,7 +1625,7 @@ async def channel_instructions_view(callback: CallbackQuery):
     await callback.answer()
 
 
-@dp.callback_query(F.data.startswith("owner_text_confirm:"))
+@dp.callback_query(F.data.startswith("text_confirm:"))
 async def owner_text_confirm(callback: CallbackQuery):
     if not is_owner(callback.from_user.id):
         return await callback.answer("Access denied", show_alert=True)
@@ -1659,7 +1659,7 @@ async def owner_text_confirm(callback: CallbackQuery):
     await callback.answer("Saved.")
 
 
-@dp.callback_query(F.data.startswith("owner_text_cancel:"))
+@dp.callback_query(F.data.startswith("text_cancel:"))
 async def owner_text_cancel(callback: CallbackQuery):
     if not is_owner(callback.from_user.id):
         return await callback.answer("Access denied", show_alert=True)
@@ -1861,8 +1861,8 @@ async def receive_owner_text_input(message: Message):
     await message.answer(
         titles[mode] + "\n\n" + message.text,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(text="Confirm", callback_data=f"owner_text_confirm:{mode}"),
-            InlineKeyboardButton(text="Cancel", callback_data=f"owner_text_cancel:{mode}")
+            InlineKeyboardButton(text="Confirm", callback_data=f"text_confirm:{mode}"),
+            InlineKeyboardButton(text="Cancel", callback_data=f"text_cancel:{mode}")
         ]])
     )
 
