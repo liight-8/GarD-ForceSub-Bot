@@ -453,7 +453,7 @@ def feature_router(bot: Bot, owner_id: int, owner_ids=None) -> Router:
 
 
 async def scheduled_broadcast_worker(bot: Bot):
-    """Deliver scheduled broadcasts to the shared personal owner audience."""
+    """Deliver scheduled broadcasts with persistent per-recipient progress."""
     while True:
         try:
             main_owner_id = db.current_data_owner_id()
@@ -464,8 +464,6 @@ async def scheduled_broadcast_worker(bot: Bot):
             async with db.tenant_context(None, main_owner_id, bot):
                 posts = await db.claim_due_scheduled_posts()
                 for post in posts:
-                    success = 0
-                    failed = 0
                     links = post.get("links") or []
                     if isinstance(links, str):
                         links = json.loads(links)
@@ -478,27 +476,56 @@ async def scheduled_broadcast_worker(bot: Bot):
                                 for item in links[i:i + 2]
                             ])
                         markup = InlineKeyboardMarkup(inline_keyboard=rows)
-                    user_ids = await db.get_all_started_user_ids()
-                    for user_id in user_ids:
-                        try:
-                            await db.current_bot(bot).copy_message(
-                                user_id, post["source_chat"], post["source_message"],
-                                reply_markup=markup
+
+                    while True:
+                        user_ids = await db.claim_scheduled_post_recipients(post["id"], 20)
+                        if not user_ids:
+                            if await db.finish_scheduled_post_if_done(post["id"]):
+                                break
+                            # Another worker may currently own an in-flight batch.
+                            await asyncio.sleep(2)
+                            continue
+
+                        for user_id in user_ids:
+                            delivered = False
+                            last_error = None
+                            for attempt in range(5):
+                                try:
+                                    await db.current_bot(bot).copy_message(
+                                        int(user_id), int(post["source_chat"]),
+                                        int(post["source_message"]), reply_markup=markup
+                                    )
+                                    delivered = True
+                                    break
+                                except TelegramRetryAfter as exc:
+                                    last_error = str(exc)
+                                    if attempt == 4:
+                                        break
+                                    await asyncio.sleep(float(exc.retry_after) + 1)
+                                except TelegramForbiddenError as exc:
+                                    last_error = str(exc)
+                                    await db.mark_user_blocked_for_all(user_id)
+                                    break
+                                except Exception as exc:
+                                    last_error = str(exc)
+                                    log.exception(
+                                        "Scheduled broadcast %s failed for user %s",
+                                        post["id"], user_id
+                                    )
+                                    break
+                            await db.finish_scheduled_post_recipient(
+                                post["id"], user_id,
+                                "sent" if delivered else "failed",
+                                None if delivered else last_error
                             )
-                            success += 1
                             await asyncio.sleep(0.05)
-                        except TelegramForbiddenError:
-                            failed += 1
-                            await db.mark_user_blocked_for_all(user_id)
-                        except Exception:
-                            failed += 1
-                            log.exception("Scheduled broadcast failed for user %s", user_id)
-                    await db.finish_scheduled_post(post["id"], len(user_ids), success, failed)
+                        await db.finish_scheduled_post_if_done(post["id"])
         except asyncio.CancelledError:
             raise
         except Exception:
             log.exception("Scheduled broadcast worker error")
         await asyncio.sleep(20)
+
 
 async def persistent_broadcast_worker(bot: Bot):
     """Resume queued Main Owner broadcasts after worker or Render restarts."""
