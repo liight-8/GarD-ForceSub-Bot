@@ -1,0 +1,93 @@
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from keyboards import main_channel_keyboard, strict_entry_keyboard
+
+
+def source(name):
+    return (ROOT / name).read_text(encoding="utf-8")
+
+
+def labels(markup):
+    return [
+        button.text
+        for row in markup.inline_keyboard
+        for button in row
+    ]
+
+
+def test_target_channels_support_add_edit_remove_and_view():
+    assert labels(main_channel_keyboard()) == [
+        "Add Channel", "Edit Channel", "Remove Channel", "View Channels", "Back"
+    ]
+
+
+def test_backup_channels_are_optional_and_target_only_flow_exists():
+    main = source("main.py")
+    assert "backup_pending = []" in main
+    assert "target_channels = await db.get_target_channels()" in main
+    assert "Target Channel NOT CONFIGURED" in main or "TARGET CHANNEL NOT CONFIGURED" in main
+    assert "create_chat_invite_link(" in main
+    assert "creates_join_request=True" in main
+
+
+def test_intro_is_rendered_for_target_only_and_outro_requires_all_targets():
+    main = source("main.py")
+    assert "if intro:" in main
+    assert "if target_channels and not target_pending and not backup_pending:" in main
+    assert "await db.save_instructions(message.text)" in main
+    assert "await db.save_ending_text(message.text)" in main
+
+
+def test_strict_entry_join_requests_take_priority_over_request_approval():
+    main = source("main.py")
+    strict_pos = main.index("if any(ch[\"channel_id\"] == channel_id for ch in backup_channels)")
+    approval_pos = main.index("if await process_request_approval_join")
+    assert strict_pos < approval_pos
+
+
+def test_target_channels_are_persisted_with_four_channel_limit():
+    database = source("database.py")
+    assert "CREATE TABLE IF NOT EXISTS gard_target_channels" in database
+    assert "CREATE TABLE IF NOT EXISTS gard_target_invites" in database
+    assert "CREATE TABLE IF NOT EXISTS gard_target_requests" in database
+    assert "if count >= 4:" in database
+
+
+def test_broadcast_jobs_are_persistent_and_worker_is_started():
+    database = source("database.py")
+    main = source("main.py")
+    features = source("management_features.py")
+    assert "CREATE TABLE IF NOT EXISTS gard_broadcast_jobs" in database
+    assert "CREATE TABLE IF NOT EXISTS gard_broadcast_recipients" in database
+    assert "persistent_broadcast_worker" in main
+    assert "persistent_broadcast_worker" in features
+    assert "create_broadcast_job(" in main
+
+
+def test_hourly_delivery_uses_atomic_claim_and_message_receipts():
+    database = source("database.py")
+    worker = source("hourly_post.py")
+    assert "async def claim_due_hourly_posts" in database
+    assert "FOR UPDATE OF p SKIP LOCKED" in database
+    assert "gard_hourly_delivery_log" in database
+    assert "mark_hourly_message_delivered" in worker
+
+
+def test_render_health_checks_dependencies():
+    main = source("main.py")
+    assert 'await bot.get_me()' in main
+    assert 'await conn.fetchval("SELECT 1")' in main
+
+
+def test_user_start_is_private_chat_only():
+    main = source("main.py")
+    assert 'if message.chat.type != "private":' in main
+
+
+def test_strict_entry_panel_keeps_intro_and_outro_controls():
+    assert "Intro" in labels(strict_entry_keyboard())
+    assert "Outro" in labels(strict_entry_keyboard())
