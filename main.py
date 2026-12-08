@@ -1049,6 +1049,8 @@ async def main_set(callback: CallbackQuery, state: FSMContext):
 
 @dp.message(Flow.main_link)
 async def main_link(message: Message, state: FSMContext):
+    if not is_owner(message.from_user.id):
+        return
     await state.clear()
     await message.answer(
         "The old Main Channel setup is retired. Open Strict Entry → Target Channel to manage up to 4 Target Channels."
