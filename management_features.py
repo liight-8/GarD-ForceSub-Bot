@@ -8,7 +8,7 @@ from aiogram import Router, F, Bot
 from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.context import FSMContext
-from aiogram.exceptions import TelegramForbiddenError
+from aiogram.exceptions import TelegramForbiddenError, TelegramRetryAfter
 
 import database as db
 from keyboards import (
@@ -502,3 +502,76 @@ async def scheduled_broadcast_worker(bot: Bot):
         except Exception:
             log.exception("Scheduled broadcast worker error")
         await asyncio.sleep(20)
+
+async def persistent_broadcast_worker(bot: Bot):
+    """Resume queued Main Owner broadcasts after worker or Render restarts."""
+    while True:
+        try:
+            main_owner_id = db.current_data_owner_id()
+            if main_owner_id is None:
+                await asyncio.sleep(5)
+                continue
+            async with db.tenant_context(None, main_owner_id, bot):
+                job = await db.get_next_broadcast_job()
+                if not job:
+                    await asyncio.sleep(3)
+                    continue
+                links = job.get("links") or []
+                if isinstance(links, str):
+                    links = json.loads(links)
+                markup = None
+                if links:
+                    rows = []
+                    for index in range(0, len(links), 2):
+                        rows.append([
+                            InlineKeyboardButton(text=item[0], url=item[1])
+                            for item in links[index:index + 2]
+                        ])
+                    markup = InlineKeyboardMarkup(inline_keyboard=rows)
+
+                user_ids = await db.claim_broadcast_recipients(job["job_id"], 20)
+                if not user_ids:
+                    await db.finish_broadcast_job_if_done(job["job_id"])
+                    await asyncio.sleep(1)
+                    continue
+
+                for user_id in user_ids:
+                    delivered = False
+                    last_error = None
+                    for attempt in range(5):
+                        try:
+                            await db.current_bot(bot).copy_message(
+                                int(user_id), int(job["source_chat"]),
+                                int(job["source_message"]), reply_markup=markup
+                            )
+                            delivered = True
+                            break
+                        except TelegramRetryAfter as exc:
+                            last_error = str(exc)
+                            if attempt == 4:
+                                break
+                            await asyncio.sleep(float(exc.retry_after) + 1)
+                        except TelegramForbiddenError as exc:
+                            last_error = str(exc)
+                            await db.mark_user_blocked_for_all(user_id)
+                            break
+                        except Exception as exc:
+                            last_error = str(exc)
+                            log.exception(
+                                "Persistent broadcast job %s failed for user %s",
+                                job["job_id"], user_id
+                            )
+                            break
+                    await db.finish_broadcast_recipient(
+                        job["job_id"], user_id,
+                        "sent" if delivered else "failed", None if delivered else last_error
+                    )
+                    await asyncio.sleep(0.05)
+
+                await db.finish_broadcast_job_if_done(job["job_id"])
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("Persistent broadcast worker error")
+            await asyncio.sleep(5)
+
