@@ -2128,6 +2128,33 @@ async def get_all_audience_users():
             return result
 
 
+async def get_audience_user_page(page=1, page_size=10):
+    main_owner_id = current_data_owner_id()
+    if main_owner_id is None or current_tenant_id() is not None or current_owner_id() != main_owner_id:
+        raise PermissionError("Only the Main Owner can inspect the personal audience.")
+    page = max(1, int(page))
+    page_size = max(1, min(50, int(page_size)))
+    offset = (page - 1) * page_size
+    async with tenant_context(None, main_owner_id):
+        async with acquire() as c:
+            total = int(await c.fetchval(
+                "SELECT COUNT(*) FROM gard_users WHERE user_id <> $1",
+                int(main_owner_id)
+            ) or 0)
+            rows = await c.fetch("""
+                SELECT user_id, username, first_name, joined_at, last_seen,
+                       is_blocked, started_bot
+                FROM gard_users WHERE user_id <> $1
+                ORDER BY joined_at DESC, user_id DESC
+                LIMIT $2 OFFSET $3
+            """, int(main_owner_id), page_size, offset)
+            pages = max(1, (total + page_size - 1) // page_size)
+            return {
+                "total": total, "page": min(page, pages),
+                "pages": pages, "users": [dict(row) for row in rows]
+            }
+
+
 async def get_owner_workspace_snapshot(owner_id):
     main_owner_id = current_data_owner_id()
     if main_owner_id is None or current_tenant_id() is not None or current_owner_id() != main_owner_id:
