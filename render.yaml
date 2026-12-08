@@ -1,7 +1,7 @@
 
 services:
   - type: web
-    name: gard-force-sub-bot
+    name: gard-forcesub-bot
     runtime: python
     plan: free
     buildCommand: pip install -r requirements.txt

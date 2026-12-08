@@ -3,6 +3,10 @@ name: Validate GarD Bot
 on:
   push:
     branches:
+      - main
+      - feature/**
+      - fix/**
+      - fix-*
       - feature/strict-broadcast-user-analytics
       - owner-data-isolation
       - personal-owner-*

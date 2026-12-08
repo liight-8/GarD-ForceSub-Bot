@@ -9,10 +9,10 @@ from dotenv import load_dotenv
 from aiohttp import web
 
 from aiogram import Bot, Dispatcher, F
-from aiogram.filters import Command, CommandStart
+from aiogram.filters import Command, CommandStart, Filter
 from aiogram.types import (
     Message, CallbackQuery, ChatJoinRequest,
-    InlineKeyboardMarkup, InlineKeyboardButton
+    InlineKeyboardMarkup, InlineKeyboardButton, ErrorEvent
 )
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.context import FSMContext
@@ -21,7 +21,8 @@ from aiogram.exceptions import TelegramForbiddenError, TelegramBadRequest, Teleg
 import database as db
 from access_control import TenantMiddleware, TenantMemoryStorage
 
-from management_features import feature_router
+from management_features import feature_router, scheduled_broadcast_worker
+from owner_config import SECOND_PERSONAL_OWNER_ID, parse_owner_ids
 from request_approval import request_approval_router, process_request_approval_join
 from hourly_post import hourly_post_router, hourly_post_worker
 from link_rotate import (
@@ -61,8 +62,16 @@ if not OWNER_ID_RAW.isdigit():
     raise RuntimeError("OWNER_ID must be a numeric Telegram user ID")
 
 OWNER_ID = int(OWNER_ID_RAW)
-# Equal owners share the same primary workspace and database.
-OWNER_IDS = {OWNER_ID, 1705252001}
+# Equal owners share the same primary workspace and database. OWNER_IDS can
+# replace the default second personal owner ID when set in the environment.
+try:
+    OWNER_IDS = parse_owner_ids(
+        OWNER_ID,
+        os.getenv("OWNER_IDS", ""),
+        (SECOND_PERSONAL_OWNER_ID,),
+    )
+except ValueError as exc:
+    raise RuntimeError(f"OWNER_IDS configuration error: {exc}") from exc
 
 logging.basicConfig(
     level=logging.INFO,
@@ -74,6 +83,28 @@ log = logging.getLogger("gard")
 bot = Bot(BOT_TOKEN)
 dp = Dispatcher(storage=TenantMemoryStorage())
 dp.update.outer_middleware(TenantMiddleware(OWNER_ID, bot, OWNER_IDS))
+
+
+class HarmlessEditErrorFilter(Filter):
+    """Ignore Telegram replies that only say an edit changed nothing."""
+
+    async def __call__(self, event: ErrorEvent) -> bool:
+        exception = event.exception
+        if not isinstance(exception, TelegramBadRequest):
+            return False
+        message = str(exception).lower()
+        return any(term in message for term in (
+            "message is not modified",
+            "message to edit not found",
+            "message can't be edited",
+            "message_id_invalid",
+        ))
+
+
+@dp.errors(HarmlessEditErrorFilter())
+async def harmless_edit_error_handler(event: ErrorEvent):
+    log.debug("Ignored harmless message edit error: %s", event.exception)
+
 
 class Flow(StatesGroup):
     channel_id = State()
@@ -89,7 +120,7 @@ class Flow(StatesGroup):
 
 
 def is_owner(user_id, feature="strict_entry"):
-    # GarD is a personal bot: only OWNER_ID can operate the owner panel.
+    # All configured owner IDs are equal owners of the shared workspace.
     return int(user_id) in OWNER_IDS and db.current_tenant_id() is None
 
 
@@ -504,26 +535,17 @@ async def owner_menu(callback: CallbackQuery, state: FSMContext):
         )
         markup = link_rotate_home_keyboard()
 
-    elif key == "owner_hourly_post":
-        text = (
-            "HOURLY POST\n\n"
-            "Publish saved content automatically at a fixed interval or at a selected future date and time.\n\n"
-            "Open Hourly Post to manage destinations, upload content, choose timing and set Notify ON or OFF."
-        )
-        markup = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="Open Hourly Post", callback_data="hp:home")],
-            [InlineKeyboardButton(text="Back", callback_data="owner_back")]
-        ])
-
     elif key == "owner_broadcast":
         text = (
             "BROADCAST\n\n"
-            "Send a message to the audience registered through your personal GarD audience link."
+            "Send a message to the audience registered through your shared GarD audience link.\n\n"
+            "FEATURES\n\n"
+            "• NEW BROADCAST — Send a message now, with optional URL buttons.\n"
+            "• SCHEDULED POST — Save a post for a future IST delivery time.\n"
+            "• POST HISTORY — Review delivery reports.\n"
+            "• BROADCAST STATS — See total deliveries and failures."
         )
-        markup = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="New Broadcast", callback_data="broadcast_start")],
-            [InlineKeyboardButton(text="Back", callback_data="owner_back")]
-        ])
+        markup = broadcast_keyboard()
 
     elif key == "owner_instructions":
         text = (
@@ -829,6 +851,11 @@ async def get_force_link(message: Message, state: FSMContext):
             link
         )
 
+    # Refresh saved verification pages so an edited invite link or position is
+    # visible immediately, without waiting for the user to send /start again.
+    for user_id in await db.get_users_with_request(data["channel_id"]):
+        await render_user_post(user_id)
+
     await state.clear()
 
     await message.answer(
@@ -921,7 +948,12 @@ async def remove_confirm(callback: CallbackQuery):
     except (ValueError, IndexError):
         return await callback.answer("Invalid channel", show_alert=True)
 
+    affected_users = await db.get_users_with_request(channel_id)
     await db.remove_force_channel(channel_id)
+    # The saved request rows are gone now, so refresh each affected user while
+    # we still know who had completed this removed Backup Channel.
+    for user_id in affected_users:
+        await render_user_post(user_id)
     await callback.message.edit_text("Channel removed.", reply_markup=force_sub_keyboard())
     await callback.answer("Channel removed.")
 
@@ -1015,12 +1047,17 @@ async def main_link(message: Message, state: FSMContext):
     except RuntimeError:
         log.exception("Could not revoke previous Main Channel invite links")
         return await message.answer("Could not safely revoke old invite links. Main Channel settings were not changed. Please check bot admin permissions and try again.")
+    pending_users = await db.get_users_with_main_requests()
     saved = await db.save_main_channel_config(channel_id, link)
     if not saved:
         return await message.answer(
             "This channel is already assigned to another GarD owner. Each owner must use a separate channel."
         )
     await state.clear()
+    # A new Target Channel needs fresh Join Request links for users who were
+    # waiting on the old one.
+    for user_id in pending_users:
+        await render_user_post(user_id)
     await message.answer(
         f"Main Channel saved successfully.\nChannel: {chat.title}\nID: {channel_id}\n\nJoin Request links will be generated for users.",
         reply_markup=main_channel_keyboard()
@@ -1080,8 +1117,11 @@ async def main_remove_yes(callback: CallbackQuery):
     if not is_owner(callback.from_user.id):
         return await callback.answer("Access denied", show_alert=True)
 
+    pending_users = await db.get_users_with_main_requests()
     await revoke_saved_main_invites()
     await db.remove_main_channel_link()
+    for user_id in pending_users:
+        await render_user_post(user_id)
     await callback.message.edit_text("Main channel link removed.", reply_markup=main_channel_keyboard())
     await callback.answer("Main channel removed.")
 
@@ -1427,6 +1467,7 @@ async def main():
     runner = await run_http()
     hourly_task = asyncio.create_task(hourly_post_worker(bot))
     link_rotate_task = asyncio.create_task(link_rotate_worker(bot))
+    scheduled_task = asyncio.create_task(scheduled_broadcast_worker(bot))
 
     try:
         log.info("GarD bot starting")
@@ -1439,10 +1480,13 @@ async def main():
     finally:
         hourly_task.cancel()
         link_rotate_task.cancel()
+        scheduled_task.cancel()
         with suppress(asyncio.CancelledError):
             await hourly_task
         with suppress(asyncio.CancelledError):
             await link_rotate_task
+        with suppress(asyncio.CancelledError):
+            await scheduled_task
         await runner.cleanup()
         await db.close_db()
         await db.current_bot(bot).session.close()

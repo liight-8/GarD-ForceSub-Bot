@@ -494,6 +494,16 @@ async def get_user_requests(user_id):
         return [r["channel_id"] for r in rows]
 
 
+async def get_users_with_request(channel_id):
+    """Users whose verification page references a specific Backup Channel."""
+    async with acquire() as c:
+        rows = await c.fetch(
+            "SELECT user_id FROM gard_requests WHERE channel_id=$1",
+            channel_id
+        )
+        return [int(r["user_id"]) for r in rows]
+
+
 async def save_user_message(user_id, chat_id, message_id):
     owner_id = current_data_owner_id()
     async with acquire() as c:

@@ -977,6 +977,16 @@ def link_rotate_router(bot: Bot, owner_id: int, owner_ids=None) -> Router:
         button_text = data["lr_button_text"]
         await call.message.edit_reply_markup(reply_markup=None)
         await call.answer("Publishing confirmed.")
+
+        # The preview carries a Confirm Publish button. Remove it once the
+        # decision is made so a second tap cannot show a stale confirmation.
+        preview_id = data.get("lr_preview_message_id")
+        if preview_id:
+            try:
+                await db.current_bot(bot).delete_message(call.message.chat.id, preview_id)
+            except Exception:
+                log.debug("Could not remove stale Link Rotate preview %s", preview_id)
+
         notify = await db.get_notify_setting("link_rotate")
         sent_count = 0
         failed_channels = []

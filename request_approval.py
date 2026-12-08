@@ -254,11 +254,12 @@ async def process_request_approval_join(bot: Bot, request: ChatJoinRequest) -> b
     try:
         await db.current_bot(bot).approve_chat_join_request(chat_id=channel_id, user_id=user.id)
     except TelegramBadRequest as exc:
-        log.warning("Request Approval auto-approval failed for %s in %s: %s", user.id, channel_id, exc)
-        return True
+        # Let the main join-request handler try the Strict Entry flows too.
+        log.error("Request Approval auto-approval failed for %s in %s: %s", user.id, channel_id, exc)
+        return False
     except Exception:
         log.exception("Request Approval auto-approval failed for %s in %s", user.id, channel_id)
-        return True
+        return False
     await db.record_request_approval_join(channel_id, user.id)
     try:
         await db.current_bot(bot).send_message(user.id, "Welcome.....! Request Approved ✅")

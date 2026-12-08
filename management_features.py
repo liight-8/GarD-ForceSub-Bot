@@ -125,10 +125,12 @@ def feature_router(bot: Bot, owner_id: int, owner_ids=None) -> Router:
         await target.edit_text(text, reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
 
     def is_main_owner(user_id):
+        # Every configured owner ID is equal. The tenant middleware maps each
+        # of them to the same primary workspace.
         return (
             int(user_id) in authorized_owner_ids
             and db.current_tenant_id() is None
-            and db.current_owner_id() == int(owner_id)
+            and db.current_owner_id() in authorized_owner_ids
         )
 
     @router.callback_query(F.data == "stats_all_users")
@@ -295,7 +297,6 @@ def feature_router(bot: Bot, owner_id: int, owner_ids=None) -> Router:
     async def broadcast_scheduled(call: CallbackQuery):
         if db.current_tenant_id() is not None or not owner(call.from_user.id):
             return await call.answer("Access denied", show_alert=True)
-        return await call.answer("Use the Main Owner Broadcast panel.", show_alert=True)
         posts = await db.get_scheduled_posts(10)
         if not posts:
             text = "SCHEDULED POSTS\n\nNo pending scheduled posts."
@@ -310,7 +311,6 @@ def feature_router(bot: Bot, owner_id: int, owner_ids=None) -> Router:
     async def broadcast_schedule_new(call: CallbackQuery, state: FSMContext):
         if db.current_tenant_id() is not None or not owner(call.from_user.id):
             return await call.answer("Access denied", show_alert=True)
-        return await call.answer("Use the Main Owner Broadcast panel.", show_alert=True)
         await state.clear()
         await state.set_state(FeatureFlow.schedule_content)
         await call.message.edit_text(
@@ -330,7 +330,6 @@ def feature_router(bot: Bot, owner_id: int, owner_ids=None) -> Router:
     async def schedule_content(message: Message, state: FSMContext):
         if db.current_tenant_id() is not None or not owner(message.from_user.id):
             return
-        return await message.answer("Use the Main Owner Broadcast panel.")
         if message.content_type not in ("text", "photo", "video", "document", "audio"):
             return await message.answer("Unsupported content. Send text, photo, video, document or audio. GIF is not supported.")
         await state.update_data(source_chat=message.chat.id, source_message=message.message_id)
@@ -350,7 +349,6 @@ def feature_router(bot: Bot, owner_id: int, owner_ids=None) -> Router:
     async def schedule_links(message: Message, state: FSMContext):
         if db.current_tenant_id() is not None or not owner(message.from_user.id):
             return
-        return await message.answer("Use the Main Owner Broadcast panel.")
         raw = (message.text or "").strip()
         links = []
         if raw.upper() != "SKIP":
@@ -379,7 +377,6 @@ def feature_router(bot: Bot, owner_id: int, owner_ids=None) -> Router:
     async def schedule_time(message: Message, state: FSMContext):
         if db.current_tenant_id() is not None or not owner(message.from_user.id):
             return
-        return await message.answer("Use the Main Owner Broadcast panel.")
         try:
             local = datetime.strptime((message.text or "").strip(), "%Y-%m-%d %H:%M").replace(tzinfo=IST)
             scheduled_at = local.astimezone(ZoneInfo("UTC"))
@@ -402,7 +399,6 @@ def feature_router(bot: Bot, owner_id: int, owner_ids=None) -> Router:
     async def broadcast_cancel_scheduled(call: CallbackQuery):
         if db.current_tenant_id() is not None or not owner(call.from_user.id):
             return await call.answer("Access denied", show_alert=True)
-        return await call.answer("Use the Main Owner Broadcast panel.", show_alert=True)
         try:
             post_id = int(call.data.split(":", 1)[1])
         except ValueError:
@@ -419,7 +415,6 @@ def feature_router(bot: Bot, owner_id: int, owner_ids=None) -> Router:
     async def broadcast_history(call: CallbackQuery):
         if db.current_tenant_id() is not None or not owner(call.from_user.id):
             return await call.answer("Access denied", show_alert=True)
-        return await call.answer("Use the Main Owner Broadcast panel.", show_alert=True)
         posts = await db.get_broadcast_history(10)
         if not posts:
             return await call.message.edit_text("POST HISTORY\n\nNo broadcasts sent yet.", reply_markup=broadcast_keyboard())
@@ -430,7 +425,6 @@ def feature_router(bot: Bot, owner_id: int, owner_ids=None) -> Router:
     async def broadcast_history_item(call: CallbackQuery):
         if db.current_tenant_id() is not None or not owner(call.from_user.id):
             return await call.answer("Access denied", show_alert=True)
-        return await call.answer("Use the Main Owner Broadcast panel.", show_alert=True)
         try:
             post_id = int(call.data.split(":", 1)[1])
         except ValueError:
@@ -449,7 +443,6 @@ def feature_router(bot: Bot, owner_id: int, owner_ids=None) -> Router:
     async def broadcast_stats(call: CallbackQuery):
         if db.current_tenant_id() is not None or not owner(call.from_user.id):
             return await call.answer("Access denied", show_alert=True)
-        return await call.answer("Use the Main Owner Broadcast panel.", show_alert=True)
         s = await db.get_broadcast_overview()
         await call.message.edit_text(
             "BROADCAST STATS\n\n"
@@ -463,41 +456,47 @@ def feature_router(bot: Bot, owner_id: int, owner_ids=None) -> Router:
 
 
 async def scheduled_broadcast_worker(bot: Bot):
+    """Deliver scheduled broadcasts to the shared personal owner audience."""
     while True:
         try:
-            posts = await db.claim_due_scheduled_posts()
-            for post in posts:
-                success = 0
-                failed = 0
-                error_text = None
-                links = post.get("links") or []
-                if isinstance(links, str):
-                    links = json.loads(links)
-                markup = None
-                if links:
-                    rows = []
-                    for i in range(0, len(links), 2):
-                        rows.append([
-                            InlineKeyboardButton(text=item[0], url=item[1])
-                            for item in links[i:i + 2]
-                        ])
-                    markup = InlineKeyboardMarkup(inline_keyboard=rows)
-                user_ids = await db.get_all_user_ids()
-                for user_id in user_ids:
-                    try:
-                        await db.current_bot(bot).copy_message(
-                            user_id, post["source_chat"], post["source_message"],
-                            reply_markup=markup
-                        )
-                        success += 1
-                        await asyncio.sleep(0.05)
-                    except TelegramForbiddenError:
-                        failed += 1
-                        await db.mark_user_blocked(user_id)
-                    except Exception:
-                        failed += 1
-                        log.exception("Scheduled broadcast failed for user %s", user_id)
-                await db.finish_scheduled_post(post["id"], len(user_ids), success, failed)
+            main_owner_id = db.current_data_owner_id()
+            if main_owner_id is None:
+                await asyncio.sleep(5)
+                continue
+
+            async with db.tenant_context(None, main_owner_id, bot):
+                posts = await db.claim_due_scheduled_posts()
+                for post in posts:
+                    success = 0
+                    failed = 0
+                    links = post.get("links") or []
+                    if isinstance(links, str):
+                        links = json.loads(links)
+                    markup = None
+                    if links:
+                        rows = []
+                        for i in range(0, len(links), 2):
+                            rows.append([
+                                InlineKeyboardButton(text=item[0], url=item[1])
+                                for item in links[i:i + 2]
+                            ])
+                        markup = InlineKeyboardMarkup(inline_keyboard=rows)
+                    user_ids = await db.get_all_started_user_ids()
+                    for user_id in user_ids:
+                        try:
+                            await db.current_bot(bot).copy_message(
+                                user_id, post["source_chat"], post["source_message"],
+                                reply_markup=markup
+                            )
+                            success += 1
+                            await asyncio.sleep(0.05)
+                        except TelegramForbiddenError:
+                            failed += 1
+                            await db.mark_user_blocked_for_all(user_id)
+                        except Exception:
+                            failed += 1
+                            log.exception("Scheduled broadcast failed for user %s", user_id)
+                    await db.finish_scheduled_post(post["id"], len(user_ids), success, failed)
         except asyncio.CancelledError:
             raise
         except Exception:
