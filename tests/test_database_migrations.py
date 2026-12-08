@@ -59,12 +59,24 @@ def test_database_migrates_legacy_main_channel_into_target_tables():
                     "SELECT COUNT(*) FROM gard_main_invites WHERE user_id=$1 AND invite_mode='request'",
                     user_id
                 )
+                scheduled_recipients_table = await conn.fetchval(
+                    "SELECT to_regclass('public.gard_scheduled_post_recipients') IS NOT NULL"
+                )
+                broadcast_recipients_table = await conn.fetchval(
+                    "SELECT to_regclass('public.gard_broadcast_recipients') IS NOT NULL"
+                )
+                hourly_delivery_table = await conn.fetchval(
+                    "SELECT to_regclass('public.gard_hourly_delivery_log') IS NOT NULL"
+                )
 
             assert target is not None
             assert int(target["position"]) == 1
             assert invite == invite_link
             assert request == invite_link
             assert int(legacy_request_invites) == 0
+            assert scheduled_recipients_table is True
+            assert broadcast_recipients_table is True
+            assert hourly_delivery_table is True
         finally:
             await db.close_db()
 
