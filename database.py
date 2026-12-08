@@ -183,6 +183,7 @@ async def init_db():
                 created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
             )
         """)
+        await c.execute("ALTER TABLE gard_main_invites ADD COLUMN IF NOT EXISTS invite_mode TEXT NOT NULL DEFAULT 'legacy'")
         await c.execute("""
             CREATE TABLE IF NOT EXISTS gard_main_requests (
                 user_id BIGINT PRIMARY KEY,
