@@ -93,3 +93,20 @@ def test_user_start_is_private_chat_only():
 def test_strict_entry_panel_keeps_intro_and_outro_controls():
     assert "Intro" in labels(strict_entry_keyboard())
     assert "Outro" in labels(strict_entry_keyboard())
+
+
+def test_intro_outro_require_explicit_confirmation():
+    main = source("main.py")
+    assert 'callback_data="instructions_confirm"' in main
+    assert 'callback_data="instructions_cancel"' in main
+    assert 'callback_data="ending_confirm"' in main
+    assert 'callback_data="ending_cancel"' in main
+    assert "Flow.instructions_confirm" in main
+    assert "Flow.ending_confirm" in main
+
+
+def test_no_target_channels_show_only_intro():
+    main = source("main.py")
+    assert "if not target_channels:" in main
+    assert 'intro or " "' in main
+    assert "TARGET CHANNEL NOT CONFIGURED" not in main
