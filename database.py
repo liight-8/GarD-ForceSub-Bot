@@ -756,6 +756,12 @@ async def get_target_invites_for_channel(channel_id):
         return [dict(row) for row in rows]
 
 
+async def get_all_user_post_ids():
+    async with acquire() as c:
+        rows = await c.fetch("SELECT user_id FROM gard_user_posts ORDER BY user_id")
+        return [int(row["user_id"]) for row in rows]
+
+
 async def save_instructions(value):
     async with acquire() as c:
         await c.execute("""
