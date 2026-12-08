@@ -613,7 +613,7 @@ async def hourly_post_worker(bot: Bot):
                 continue
 
             async with db.tenant_context(None, main_owner_id, bot):
-                due_posts = await db.get_due_hourly_posts()
+                due_posts = await db.claim_due_hourly_posts()
                 notify = await db.get_notify_setting("hourly_post")
 
                 for post in due_posts:
@@ -633,7 +633,11 @@ async def hourly_post_worker(bot: Bot):
                             await db.finish_hourly_post(post_id, None)
                             continue
 
+                        cycle_key = post.get("delivery_cycle") or post["next_run"]
+                        delivered_indexes = await db.get_hourly_delivered_indexes(post_id, cycle_key)
                         for index, message_id in enumerate(message_ids):
+                            if index in delivered_indexes:
+                                continue
                             await db.current_bot(bot).copy_message(
                                 int(post["channel_id"]),
                                 int(post["source_chat"]),
@@ -641,12 +645,13 @@ async def hourly_post_worker(bot: Bot):
                                 reply_markup=markup if index == len(message_ids) - 1 else None,
                                 disable_notification=not notify,
                             )
+                            await db.mark_hourly_message_delivered(post_id, cycle_key, index)
 
                         if post["feature"] == "interval":
                             next_run = datetime.now(IST) + timedelta(
                                 minutes=int(post["interval_minutes"])
                             )
-                            await db.finish_hourly_post(post_id, next_run)
+                            await db.finish_hourly_post(post_id, next_run, complete=True)
                         else:
                             await db.finish_hourly_post(post_id, None)
                     except Exception:
