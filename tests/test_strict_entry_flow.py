@@ -66,6 +66,8 @@ def test_broadcast_jobs_are_persistent_and_worker_is_started():
     assert "persistent_broadcast_worker" in main
     assert "persistent_broadcast_worker" in features
     assert "create_broadcast_job(" in main
+    assert "gard_scheduled_post_recipients" in database
+    assert "claim_scheduled_post_recipients" in features
 
 
 def test_hourly_delivery_uses_atomic_claim_and_message_receipts():
