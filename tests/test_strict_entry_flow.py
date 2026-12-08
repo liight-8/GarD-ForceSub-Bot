@@ -52,8 +52,7 @@ def test_separate_no_channel_intro_and_channel_instructions_are_rendered():
 
 def test_target_approval_helper_is_not_registered_as_a_join_request_handler():
     main = source("main.py")
-    helper = main[main.index("async def approve_pending_target_requests"):main.index("@dp.chat_join_request()\nasync def join_request_handler")]
-    assert "@dp.chat_join_request()" not in helper
+    assert "@dp.chat_join_request()\nasync def approve_pending_target_requests" not in main
     assert "await approve_pending_target_requests(user.id)" in main
 
 
