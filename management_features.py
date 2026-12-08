@@ -8,7 +8,7 @@ from aiogram import Router, F, Bot
 from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.context import FSMContext
-from aiogram.exceptions import TelegramForbiddenError
+from aiogram.exceptions import TelegramForbiddenError, TelegramRetryAfter
 
 import database as db
 from keyboards import (
@@ -89,18 +89,15 @@ def feature_router(bot: Bot, owner_id: int, owner_ids=None) -> Router:
         await target.edit_text(text, reply_markup=profile_keyboard())
 
     async def show_all_users(target, page=1):
-        users = await db.get_all_audience_users()
-        page_size = 10
-        pages = max(1, (len(users) + page_size - 1) // page_size)
-        page = max(1, min(int(page), pages))
-        start = (page - 1) * page_size
-        selected = users[start:start + page_size]
+        data = await db.get_audience_user_page(page, 10)
+        selected = data["users"]
         text = (
             "ALL USERS — YOUR AUDIENCE\n\n"
-            f"Total audience members: {len(users)}\n"
-            f"Page: {page} / {pages}\n\n"
+            f"Total audience members: {data['total']}\n"
+            f"Page: {data['page']} / {data['pages']}\n\n"
         )
         rows = []
+        user_buttons = []
         for item in selected:
             name = item["first_name"] or "No name"
             username = f"@{item['username']}" if item["username"] else "No username"
@@ -111,18 +108,26 @@ def feature_router(bot: Bot, owner_id: int, owner_ids=None) -> Router:
                 f"User ID: {item['user_id']}\n"
                 f"Status: {status} · {activity}\n\n"
             )
-            rows.append([button(f"{item['user_id']}", f"stats_all_profile:{owner_id}:{item['user_id']}")])
+            user_buttons.append(
+                button(f"{item['user_id']}", f"stats_all_profile:{owner_id}:{item['user_id']}")
+            )
+            if len(user_buttons) == 2:
+                rows.append(user_buttons)
+                user_buttons = []
+        if user_buttons:
+            rows.append(user_buttons)
         if not selected:
             text += "No audience members have started the bot yet."
         nav = []
-        if page > 1:
-            nav.append(button("Prev", f"stats_all_page:{page-1}"))
-        if page < pages:
-            nav.append(button("Next", f"stats_all_page:{page+1}"))
+        if data["page"] > 1:
+            nav.append(button("Prev", f"stats_all_page:{data['page']-1}"))
+        if data["page"] < data["pages"]:
+            nav.append(button("Next", f"stats_all_page:{data['page']+1}"))
         if nav:
             rows.append(nav)
         rows.append([button("Back to Statistics", "owner_stats")])
         await target.edit_text(text, reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+
 
     def is_main_owner(user_id):
         # Every configured owner ID is equal. The tenant middleware maps each
@@ -456,7 +461,7 @@ def feature_router(bot: Bot, owner_id: int, owner_ids=None) -> Router:
 
 
 async def scheduled_broadcast_worker(bot: Bot):
-    """Deliver scheduled broadcasts to the shared personal owner audience."""
+    """Deliver scheduled broadcasts with persistent per-recipient progress."""
     while True:
         try:
             main_owner_id = db.current_data_owner_id()
@@ -467,8 +472,6 @@ async def scheduled_broadcast_worker(bot: Bot):
             async with db.tenant_context(None, main_owner_id, bot):
                 posts = await db.claim_due_scheduled_posts()
                 for post in posts:
-                    success = 0
-                    failed = 0
                     links = post.get("links") or []
                     if isinstance(links, str):
                         links = json.loads(links)
@@ -481,24 +484,126 @@ async def scheduled_broadcast_worker(bot: Bot):
                                 for item in links[i:i + 2]
                             ])
                         markup = InlineKeyboardMarkup(inline_keyboard=rows)
-                    user_ids = await db.get_all_started_user_ids()
-                    for user_id in user_ids:
-                        try:
-                            await db.current_bot(bot).copy_message(
-                                user_id, post["source_chat"], post["source_message"],
-                                reply_markup=markup
+
+                    while True:
+                        user_ids = await db.claim_scheduled_post_recipients(post["id"], 20)
+                        if not user_ids:
+                            if await db.finish_scheduled_post_if_done(post["id"]):
+                                break
+                            # Another worker may currently own an in-flight batch.
+                            await asyncio.sleep(2)
+                            continue
+
+                        for user_id in user_ids:
+                            delivered = False
+                            last_error = None
+                            for attempt in range(5):
+                                try:
+                                    await db.current_bot(bot).copy_message(
+                                        int(user_id), int(post["source_chat"]),
+                                        int(post["source_message"]), reply_markup=markup
+                                    )
+                                    delivered = True
+                                    break
+                                except TelegramRetryAfter as exc:
+                                    last_error = str(exc)
+                                    if attempt == 4:
+                                        break
+                                    await asyncio.sleep(float(exc.retry_after) + 1)
+                                except TelegramForbiddenError as exc:
+                                    last_error = str(exc)
+                                    await db.mark_user_blocked_for_all(user_id)
+                                    break
+                                except Exception as exc:
+                                    last_error = str(exc)
+                                    log.exception(
+                                        "Scheduled broadcast %s failed for user %s",
+                                        post["id"], user_id
+                                    )
+                                    break
+                            await db.finish_scheduled_post_recipient(
+                                post["id"], user_id,
+                                "sent" if delivered else "failed",
+                                None if delivered else last_error
                             )
-                            success += 1
                             await asyncio.sleep(0.05)
-                        except TelegramForbiddenError:
-                            failed += 1
-                            await db.mark_user_blocked_for_all(user_id)
-                        except Exception:
-                            failed += 1
-                            log.exception("Scheduled broadcast failed for user %s", user_id)
-                    await db.finish_scheduled_post(post["id"], len(user_ids), success, failed)
+                        await db.finish_scheduled_post_if_done(post["id"])
         except asyncio.CancelledError:
             raise
         except Exception:
             log.exception("Scheduled broadcast worker error")
         await asyncio.sleep(20)
+
+
+async def persistent_broadcast_worker(bot: Bot):
+    """Resume queued Main Owner broadcasts after worker or Render restarts."""
+    while True:
+        try:
+            main_owner_id = db.current_data_owner_id()
+            if main_owner_id is None:
+                await asyncio.sleep(5)
+                continue
+            async with db.tenant_context(None, main_owner_id, bot):
+                job = await db.get_next_broadcast_job()
+                if not job:
+                    await asyncio.sleep(3)
+                    continue
+                links = job.get("links") or []
+                if isinstance(links, str):
+                    links = json.loads(links)
+                markup = None
+                if links:
+                    rows = []
+                    for index in range(0, len(links), 2):
+                        rows.append([
+                            InlineKeyboardButton(text=item[0], url=item[1])
+                            for item in links[index:index + 2]
+                        ])
+                    markup = InlineKeyboardMarkup(inline_keyboard=rows)
+
+                user_ids = await db.claim_broadcast_recipients(job["job_id"], 20)
+                if not user_ids:
+                    await db.finish_broadcast_job_if_done(job["job_id"])
+                    await asyncio.sleep(1)
+                    continue
+
+                for user_id in user_ids:
+                    delivered = False
+                    last_error = None
+                    for attempt in range(5):
+                        try:
+                            await db.current_bot(bot).copy_message(
+                                int(user_id), int(job["source_chat"]),
+                                int(job["source_message"]), reply_markup=markup
+                            )
+                            delivered = True
+                            break
+                        except TelegramRetryAfter as exc:
+                            last_error = str(exc)
+                            if attempt == 4:
+                                break
+                            await asyncio.sleep(float(exc.retry_after) + 1)
+                        except TelegramForbiddenError as exc:
+                            last_error = str(exc)
+                            await db.mark_user_blocked_for_all(user_id)
+                            break
+                        except Exception as exc:
+                            last_error = str(exc)
+                            log.exception(
+                                "Persistent broadcast job %s failed for user %s",
+                                job["job_id"], user_id
+                            )
+                            break
+                    await db.finish_broadcast_recipient(
+                        job["job_id"], user_id,
+                        "sent" if delivered else "failed", None if delivered else last_error
+                    )
+                    await asyncio.sleep(0.05)
+
+                await db.finish_broadcast_job_if_done(job["job_id"])
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("Persistent broadcast worker error")
+            await asyncio.sleep(5)
+

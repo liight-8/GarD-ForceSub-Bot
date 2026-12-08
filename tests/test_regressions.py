@@ -63,7 +63,7 @@ def test_scheduled_broadcast_worker_is_started_and_stopped():
 def test_scheduled_broadcast_handlers_are_enabled():
     features = source("management_features.py")
     assert "Use the Main Owner Broadcast panel." not in features
-    assert "db.get_all_started_user_ids()" in features
+    assert "db.claim_scheduled_post_recipients" in features
     assert "db.mark_user_blocked_for_all(user_id)" in features
 
 

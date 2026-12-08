@@ -97,6 +97,10 @@ def request_approval_router(bot: Bot, owner_id: int, owner_ids=None) -> Router:
             return await message.answer("The bot must be an administrator in this channel.")
         if member.status == "administrator" and not member.can_invite_users:
             return await message.answer("Please grant the bot Invite Users permission, then try again.")
+        if any(ch["channel_id"] == channel_id for ch in await db.get_force_channels()):
+            return await message.answer("This channel is already configured as a Strict Entry Backup Channel. Remove that setup first.")
+        if any(ch["channel_id"] == channel_id for ch in await db.get_target_channels()):
+            return await message.answer("This channel is already configured as a Strict Entry Target Channel. Remove that setup first.")
         if await db.get_request_approval_channel(channel_id):
             return await message.answer("This channel is already configured in Request Approval.")
         try:
@@ -174,9 +178,16 @@ def request_approval_router(bot: Bot, owner_id: int, owner_ids=None) -> Router:
         try:
             await db.current_bot(bot).revoke_chat_invite_link(chat_id=channel_id, invite_link=saved["invite_link"])
         except TelegramBadRequest as exc:
-            log.warning("Could not revoke Request Approval invite for %s: %s", channel_id, exc)
+            error = str(exc).lower()
+            if not any(term in error for term in (
+                "invite_hash_invalid", "invite_hash_expired", "invite link is invalid",
+                "invite link has expired", "already revoked"
+            )):
+                log.warning("Could not revoke Request Approval invite for %s: %s", channel_id, exc)
+                return await call.answer("Invite link could not be revoked. Channel was NOT removed; check bot permissions and retry.", show_alert=True)
         except Exception:
             log.exception("Invite revoke failed for %s", channel_id)
+            return await call.answer("Invite link could not be revoked. Channel was NOT removed; retry after fixing permissions.", show_alert=True)
         await db.remove_request_approval_channel(channel_id)
         await call.answer("Channel removed.")
         channels = await db.get_request_approval_channels()

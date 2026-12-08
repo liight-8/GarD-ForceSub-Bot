@@ -702,12 +702,14 @@ def link_rotate_router(bot: Bot, owner_id: int, owner_ids=None) -> Router:
             except Exception:
                 revoke_failed = True
                 log.exception("Could not revoke invite link while removing channel %s", channel_id)
+        if revoke_failed:
+            return await call.answer(
+                "One or more invite links could not be revoked. Channel was NOT removed; fix bot permissions and retry.",
+                show_alert=True,
+            )
         await remove_link_rotate_channel(channel_id)
         await show_channels(call.message)
-        await call.answer(
-            "Channel removed." if not revoke_failed else "Channel removed; one or more invite links could not be revoked.",
-            show_alert=revoke_failed,
-        )
+        await call.answer("Channel removed.")
 
     @router.callback_query(F.data == "lr:upload_channels")
     async def upload_channels(call: CallbackQuery, state: FSMContext):
@@ -793,18 +795,29 @@ def link_rotate_router(bot: Bot, owner_id: int, owner_ids=None) -> Router:
         channel = next((ch for ch in await get_upload_destination_channels() if ch["channel_id"] == channel_id), None)
         if not channel:
             return await call.answer("Upload destination not found.", show_alert=True)
-        await remove_upload_destination(channel_id)
         if channel.get("source") == "upload":
+            revoke_failed = False
             for invite_link in (channel.get("pending_invite_link"), channel.get("current_invite_link")):
-                if invite_link:
-                    try:
-                        await db.current_bot(bot).revoke_chat_invite_link(chat_id=channel_id, invite_link=invite_link)
-                    except TelegramBadRequest as exc:
-                        if not _already_revoked_error(exc):
-                            log.warning("Could not revoke upload destination link for %s: %s", channel_id, exc)
-                    except Exception:
-                        log.exception("Could not revoke upload destination link for %s", channel_id)
+                if not invite_link:
+                    continue
+                try:
+                    await db.current_bot(bot).revoke_chat_invite_link(
+                        chat_id=channel_id, invite_link=invite_link
+                    )
+                except TelegramBadRequest as exc:
+                    if not _already_revoked_error(exc):
+                        revoke_failed = True
+                        log.warning("Could not revoke upload destination link for %s: %s", channel_id, exc)
+                except Exception:
+                    revoke_failed = True
+                    log.exception("Could not revoke upload destination link for %s", channel_id)
+            if revoke_failed:
+                return await call.answer(
+                    "Invite links could not be revoked. Destination was NOT removed; fix permissions and retry.",
+                    show_alert=True,
+                )
             await remove_link_rotate_channel(channel_id)
+        await remove_upload_destination(channel_id)
         await call.message.edit_text("Upload destination removed. The Channel section was not changed.", reply_markup=kb([[btn("Back to Upload Destinations", "lr:upload_channels")]]))
         await call.answer("Destination removed.")
 
