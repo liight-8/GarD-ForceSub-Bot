@@ -252,7 +252,9 @@ async def init_db():
             FROM gard_settings s
             LEFT JOIN gard_channels c ON c.channel_id=s.value::bigint
             WHERE s.key='main_channel_id'
-              AND s.value ~ '^-?[0-9]+
+              AND s.value ~ '^-?[0-9]+$'
+            ON CONFLICT(channel_id) DO NOTHING
+        """)
         await c.execute("""
             CREATE TABLE IF NOT EXISTS gard_request_approval_channels (
                 channel_id BIGINT PRIMARY KEY,
