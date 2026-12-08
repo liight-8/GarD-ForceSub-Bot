@@ -2189,7 +2189,7 @@ async def get_all_started_user_ids():
 
 
 async def mark_user_blocked_for_all(user_id):
-    """Mark a blocked recipient only in the Main Owner's audience records."""
+    """Mark a blocked recipient only in the Main Owner audience records."""
     main_owner_id = current_data_owner_id()
     if main_owner_id is None or current_tenant_id() is not None or current_owner_id() != main_owner_id:
         raise PermissionError("Only the Main Owner can update audience status.")
@@ -3728,7 +3728,7 @@ async def get_owner_for_invite(invite_link):
 
 
 async def rebuild_owner_routes(owner_id, tenant_id=None):
-    """Backfill exclusive channel/invite routing from an owner's existing schema."""
+    """Backfill exclusive channel and invite routing for the existing owner schema."""
     owner_id = int(owner_id)
     async with tenant_context(tenant_id, owner_id):
         async with acquire() as c:
