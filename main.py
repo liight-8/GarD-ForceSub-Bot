@@ -1247,12 +1247,21 @@ async def target_add(callback: CallbackQuery, state: FSMContext):
 async def target_channel_receive(message: Message, state: FSMContext):
     if not is_owner(message.from_user.id):
         return
+    raw_channel = (message.text or "").strip()
+    if raw_channel.startswith("https://t.me/"):
+        raw_channel = "@" + raw_channel.rstrip("/").split("/")[-1]
     try:
-        channel_id = int((message.text or "").strip())
-    except ValueError:
-        return await message.answer("Send a valid numeric Channel ID, for example -1001234567890.")
-    try:
+        channel_id = int(raw_channel)
         chat = await db.current_bot(bot).get_chat(channel_id)
+    except ValueError:
+        try:
+            chat = await db.current_bot(bot).get_chat(raw_channel)
+            channel_id = int(chat.id)
+        except Exception:
+            return await message.answer(
+                "Send a numeric Channel ID for private channels, or @publicchannel for public channels."
+            )
+    try:
         member = await db.current_bot(bot).get_chat_member(channel_id, db.current_bot(bot).id)
     except Exception as exc:
         log.info("Target channel validation failed for %s: %s", channel_id, exc)
@@ -1319,14 +1328,23 @@ async def target_edit_select(callback: CallbackQuery, state: FSMContext):
 async def target_edit_receive(message: Message, state: FSMContext):
     if not is_owner(message.from_user.id):
         return
+    raw_channel = (message.text or "").strip()
+    if raw_channel.startswith("https://t.me/"):
+        raw_channel = "@" + raw_channel.rstrip("/").split("/")[-1]
     try:
-        new_channel_id = int((message.text or "").strip())
+        new_channel_id = int(raw_channel)
+        chat = await db.current_bot(bot).get_chat(new_channel_id)
     except ValueError:
-        return await message.answer("Send a valid numeric Channel ID.")
+        try:
+            chat = await db.current_bot(bot).get_chat(raw_channel)
+            new_channel_id = int(chat.id)
+        except Exception:
+            return await message.answer(
+                "Send a numeric Channel ID for private channels, or @publicchannel for public channels."
+            )
     data = await state.get_data()
     old_channel_id = int(data.get("target_old_channel_id") or 0)
     try:
-        chat = await db.current_bot(bot).get_chat(new_channel_id)
         member = await db.current_bot(bot).get_chat_member(new_channel_id, db.current_bot(bot).id)
     except Exception:
         return await message.answer("Channel not accessible. Check the ID and add GarD as an administrator.")
