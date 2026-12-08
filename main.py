@@ -1242,15 +1242,26 @@ async def chat_member_handler(update):
             await db.delete_target_request(user_id, channel_id)
             saved_invite = await db.get_user_target_invite(user_id, channel_id)
             if saved_invite:
+                revoked = False
                 try:
                     await db.current_bot(bot).revoke_chat_invite_link(
                         chat_id=channel_id, invite_link=saved_invite
                     )
+                    revoked = True
                 except TelegramBadRequest as exc:
-                    log.info("Target invite already used/expired for %s: %s", user_id, exc)
+                    error = str(exc).lower()
+                    if any(term in error for term in (
+                        "invite_hash_invalid", "invite link is invalid",
+                        "invite link has expired", "already revoked"
+                    )):
+                        revoked = True
+                    else:
+                        log.warning("Target invite revoke failed for user %s: %s", user_id, exc)
                 except Exception:
                     log.exception("Could not revoke used Target invite for %s", user_id)
-                await db.delete_user_target_invite(user_id, channel_id)
+                if revoked:
+                    await db.delete_user_target_invite(user_id, channel_id)
+                # If revoke fails, keep its record so channel removal can retry it.
         else:
             await db.delete_target_request(user_id, channel_id)
         await render_user_post(user_id)
