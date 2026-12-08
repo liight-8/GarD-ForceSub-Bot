@@ -491,6 +491,7 @@ async def owner_menu(callback: CallbackQuery, state: FSMContext):
 
 
     await state.clear()
+    await db.clear_owner_text_input(callback.from_user.id)
 
     if key == "owner_back":
         text = "Hello there,\nNobody is coming to save your condition.✨"
