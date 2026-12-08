@@ -2169,7 +2169,7 @@ async def rebuild_owner_routes(owner_id, tenant_id=None):
                     )
                     if saved_owner is None or int(saved_owner) != owner_id:
                         raise RuntimeError(
-                            f"Telegram message {item['message_id']} is mapped to multiple workspaces."
+                            "Telegram message {} is mapped to multiple workspaces.".format(item["message_id"])
                         )
 
 
