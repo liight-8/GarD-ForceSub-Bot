@@ -50,6 +50,13 @@ def test_separate_no_channel_intro_and_channel_instructions_are_rendered():
     assert "await db.save_ending_text(value)" in main
 
 
+def test_target_approval_helper_is_not_registered_as_a_join_request_handler():
+    main = source("main.py")
+    helper = main[main.index("async def approve_pending_target_requests"):main.index("@dp.chat_join_request()\nasync def join_request_handler")]
+    assert "@dp.chat_join_request()" not in helper
+    assert "await approve_pending_target_requests(user.id)" in main
+
+
 def test_strict_entry_join_requests_take_priority_over_request_approval():
     main = source("main.py")
     strict_pos = main.index("if any(ch[\"channel_id\"] == channel_id for ch in backup_channels)")
