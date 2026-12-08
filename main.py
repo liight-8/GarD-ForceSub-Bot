@@ -21,7 +21,7 @@ from aiogram.exceptions import TelegramForbiddenError, TelegramBadRequest, Teleg
 import database as db
 from access_control import TenantMiddleware, TenantMemoryStorage
 
-from management_features import feature_router, scheduled_broadcast_worker
+from management_features import feature_router, scheduled_broadcast_worker, persistent_broadcast_worker
 from owner_config import SECOND_PERSONAL_OWNER_ID, parse_owner_ids
 from request_approval import request_approval_router, process_request_approval_join
 from hourly_post import hourly_post_router, hourly_post_worker
@@ -1598,59 +1598,27 @@ async def broadcast_cancel(callback: CallbackQuery, state: FSMContext):
 async def broadcast_confirm(callback: CallbackQuery, state: FSMContext):
     if not is_owner(callback.from_user.id, "main_owner_only"):
         return await callback.answer("Access denied", show_alert=True)
-    data = await state.get_data()
     if await state.get_state() != Flow.broadcast_confirm.state:
         return await callback.answer("Broadcast preview expired. Start again.", show_alert=True)
-    user_ids = await db.get_all_started_user_ids()
-    success = 0
-    failed = 0
-    links = data.get("broadcast_links") or []
-    markup = None
-    if links:
-        rows = []
-        for index in range(0, len(links), 2):
-            rows.append([
-                InlineKeyboardButton(text=item[0], url=item[1])
-                for item in links[index:index + 2]
-            ])
-        markup = InlineKeyboardMarkup(inline_keyboard=rows)
-    await callback.answer("Broadcast started.")
-    for user_id in user_ids:
-        attempts = 0
-        while True:
-            try:
-                await bot.copy_message(
-                    user_id,
-                    data["broadcast_source_chat"],
-                    data["broadcast_source_message"],
-                    reply_markup=markup
-                )
-                success += 1
-                break
-            except TelegramRetryAfter as exc:
-                attempts += 1
-                if attempts > 5:
-                    failed += 1
-                    log.error("Broadcast retry limit reached for user %s", user_id)
-                    break
-                await asyncio.sleep(float(exc.retry_after) + 1)
-            except TelegramForbiddenError:
-                failed += 1
-                await db.mark_user_blocked_for_all(user_id)
-                break
-            except Exception:
-                failed += 1
-                log.exception("Global Main Owner broadcast failed for user %s", user_id)
-                break
-        await asyncio.sleep(0.05)
-    await db.record_broadcast(len(user_ids), success, failed)
+    data = await state.get_data()
+    try:
+        job = await db.create_broadcast_job(
+            data["broadcast_source_chat"],
+            data["broadcast_source_message"],
+            data.get("broadcast_links") or []
+        )
+    except Exception:
+        log.exception("Could not queue Main Owner broadcast")
+        return await callback.answer("Broadcast could not be queued. No messages were sent.", show_alert=True)
     await state.clear()
     await callback.message.edit_text(
-        "BROADCAST COMPLETED\n\n"
-        "Scope: Your audience only\n"
-        f"Audience members: {len(user_ids)}\nDelivered: {success}\nFailed: {failed}",
+        "BROADCAST QUEUED\n\n"
+        f"Job ID: {job['job_id']}\n"
+        f"Audience members: {job['total']}\n\n"
+        "Delivery will continue in the background and resume after a Render restart.",
         reply_markup=owner_main_keyboard()
     )
+    await callback.answer("Broadcast queued.")
 
 
 # HTTP HEALTH CHECK FOR RENDER
@@ -1706,6 +1674,7 @@ async def main():
     hourly_task = asyncio.create_task(hourly_post_worker(bot))
     link_rotate_task = asyncio.create_task(link_rotate_worker(bot))
     scheduled_task = asyncio.create_task(scheduled_broadcast_worker(bot))
+    broadcast_task = asyncio.create_task(persistent_broadcast_worker(bot))
 
     try:
         log.info("GarD bot starting")
@@ -1719,12 +1688,15 @@ async def main():
         hourly_task.cancel()
         link_rotate_task.cancel()
         scheduled_task.cancel()
+        broadcast_task.cancel()
         with suppress(asyncio.CancelledError):
             await hourly_task
         with suppress(asyncio.CancelledError):
             await link_rotate_task
         with suppress(asyncio.CancelledError):
             await scheduled_task
+        with suppress(asyncio.CancelledError):
+            await broadcast_task
         await runner.cleanup()
         await db.close_db()
         await db.current_bot(bot).session.close()
