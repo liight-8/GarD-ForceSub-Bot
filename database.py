@@ -217,6 +217,34 @@ async def init_db():
                 PRIMARY KEY(user_id, channel_id)
             )
         """)
+        # Move legacy per-user Main Channel request links and pending requests
+        # into the multi-target tables. Legacy invite_mode rows are retained for
+        # the startup revocation routine below.
+        await c.execute("""
+            INSERT INTO gard_target_invites(user_id, channel_id, invite_link)
+            SELECT i.user_id, i.channel_id, i.invite_link
+            FROM gard_main_invites i
+            JOIN gard_target_channels t ON t.channel_id=i.channel_id
+            WHERE i.invite_mode='request'
+            ON CONFLICT(user_id, channel_id) DO NOTHING
+        """)
+        await c.execute("""
+            DELETE FROM gard_main_invites i
+            USING gard_target_channels t
+            WHERE i.channel_id=t.channel_id AND i.invite_mode='request'
+        """)
+        await c.execute("""
+            INSERT INTO gard_target_requests(user_id, channel_id, invite_link, requested_at)
+            SELECT r.user_id, r.channel_id, r.invite_link, r.requested_at
+            FROM gard_main_requests r
+            JOIN gard_target_channels t ON t.channel_id=r.channel_id
+            ON CONFLICT(user_id, channel_id) DO NOTHING
+        """)
+        await c.execute("""
+            DELETE FROM gard_main_requests r
+            USING gard_target_channels t
+            WHERE r.channel_id=t.channel_id
+        """)
         # Migrate the legacy single Target/Main Channel without losing its setup.
         await c.execute("""
             INSERT INTO gard_target_channels(channel_id, channel_name, position)
@@ -2071,6 +2099,9 @@ async def rebuild_owner_routes(owner_id, tenant_id=None):
                         UNION
                         SELECT channel_id, invite_link, 'request_approval' AS route_kind,
                                NULL::bigint AS audience_user_id FROM gard_request_approval_channels
+                        UNION
+                        SELECT channel_id, invite_link, 'target_invite' AS route_kind,
+                               user_id AS audience_user_id FROM gard_target_invites
                         UNION
                         SELECT channel_id, invite_link, 'main_invite' AS route_kind,
                                user_id AS audience_user_id FROM gard_main_invites
