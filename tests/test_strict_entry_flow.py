@@ -4,7 +4,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from keyboards import main_channel_keyboard, strict_entry_keyboard
+from keyboards import (
+    main_channel_keyboard, strict_entry_keyboard, intro_options_keyboard,
+    channel_instructions_keyboard
+)
 
 
 def source(name):
@@ -35,9 +38,13 @@ def test_backup_channels_are_optional_and_target_only_flow_exists():
     assert "creates_join_request=True" in main
 
 
-def test_intro_is_rendered_for_target_only_and_outro_requires_all_targets():
+def test_separate_no_channel_intro_and_channel_instructions_are_rendered():
     main = source("main.py")
-    assert "if intro:" in main
+    assert 'await db.get_instructions()' in main
+    assert 'await db.get_channel_instructions()' in main
+    assert 'if not target_channels:' in main
+    assert 'intro or " "' in main
+    assert 'parts.append(channel_instructions or (' in main
     assert "if target_channels and not target_pending and not backup_pending:" in main
     assert "await db.save_instructions(value)" in main
     assert "await db.save_ending_text(value)" in main
@@ -114,3 +121,25 @@ def test_no_target_channels_show_only_intro():
     render_end = main.index("@dp.message(CommandStart())")
     render_source = main[render_start:render_end]
     assert "TARGET CHANNEL NOT CONFIGURED" not in render_source
+    assert "channel_instructions" in render_source
+
+
+
+def test_intro_options_separate_no_channel_intro_from_channel_instructions():
+    assert labels(intro_options_keyboard()) == [
+        "No Channel Intro", "Channel Instructions", "Back"
+    ]
+    assert labels(channel_instructions_keyboard()) == ["Set Text", "View Text", "Back"]
+    main = source("main.py")
+    assert "owner_text_input_router" in main
+    assert "set_owner_text_input" in main
+    assert "owner_text_confirm:" in main
+
+
+def test_request_approval_has_a_separate_custom_outro():
+    request_approval = source("request_approval.py")
+    database = source("database.py")
+    assert 'button("Outro Message", "ra:outro")' in request_approval
+    assert "get_request_approval_outro" in request_approval
+    assert "save_request_approval_outro" in database
+    assert "custom_outro or" in request_approval
