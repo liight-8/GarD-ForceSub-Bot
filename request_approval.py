@@ -30,6 +30,7 @@ def request_approval_panel_keyboard():
     return keyboard([
         [button("New Channel", "ra:add"), button("Remove Channel", "ra:remove")],
         [button("View Channel", "ra:view"), button("Stats", "ra:stats")],
+        [button("Outro Message", "ra:outro")],
         [button("Back", "owner_back")],
     ])
 
@@ -129,7 +130,52 @@ def request_approval_router(bot: Bot, owner_id: int, owner_ids=None) -> Router:
         if not is_owner(call.from_user.id):
             return await call.answer("Access denied.", show_alert=True)
         await state.clear()
+        await db.clear_owner_text_input(call.from_user.id)
         await show_panel(call.message)
+        await call.answer()
+
+
+    @router.callback_query(F.data == "ra:outro")
+    async def outro_menu(call: CallbackQuery):
+        if not is_owner(call.from_user.id):
+            return await call.answer("Access denied.", show_alert=True)
+        await db.clear_owner_text_input(call.from_user.id)
+        value = await db.get_request_approval_outro()
+        status = "A custom Outro is saved." if value else "No custom Outro saved. The default approval message will be used."
+        await call.message.edit_text(
+            "REQUEST APPROVAL OUTRO\\n\\n"
+            "This message is sent privately after a user's Request Approval join request is accepted.\\n\\n"
+            + status,
+            reply_markup=keyboard([
+                [button("Set Text", "ra:outro:set"), button("View Text", "ra:outro:view")],
+                [button("Back", "ra:back")]
+            ])
+        )
+        await call.answer()
+
+    @router.callback_query(F.data == "ra:outro:set")
+    async def outro_set(call: CallbackQuery, state: FSMContext):
+        if not is_owner(call.from_user.id):
+            return await call.answer("Access denied.", show_alert=True)
+        await state.clear()
+        await db.set_owner_text_input(call.from_user.id, "request_approval_outro")
+        await call.message.edit_text(
+            "REQUEST APPROVAL OUTRO SETUP\\n\\n"
+            "Send the message users should receive privately after their Request Approval request is accepted.\\n\\n"
+            "A preview with Confirm and Cancel will appear before saving.",
+            reply_markup=keyboard([[button("Back", "ra:outro")]])
+        )
+        await call.answer()
+
+    @router.callback_query(F.data == "ra:outro:view")
+    async def outro_view(call: CallbackQuery):
+        if not is_owner(call.from_user.id):
+            return await call.answer("Access denied.", show_alert=True)
+        value = await db.get_request_approval_outro()
+        await call.message.edit_text(
+            value or "No custom Request Approval Outro saved. The default approval message is active.",
+            reply_markup=keyboard([[button("Back", "ra:outro")]])
+        )
         await call.answer()
 
     @router.callback_query(F.data == "ra:remove")
@@ -273,7 +319,8 @@ async def process_request_approval_join(bot: Bot, request: ChatJoinRequest) -> b
         return False
     await db.record_request_approval_join(channel_id, user.id)
     try:
-        await db.current_bot(bot).send_message(user.id, "Welcome.....! Request Approved ✅")
+        custom_outro = (await db.get_request_approval_outro()).strip()
+        await db.current_bot(bot).send_message(user.id, custom_outro or "Welcome.....! Request Approved ✅")
     except Exception as exc:
         log.info("Could not DM approval confirmation to user %s: %s", user.id, exc)
     log.info("Request Approval approved user %s in channel %s", user.id, channel_id)
