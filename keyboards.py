@@ -108,10 +108,25 @@ def scheduled_posts_keyboard(posts):
     return kb(rows)
 
 
+def intro_options_keyboard():
+    return kb([
+        [b("No Channel Intro", "owner_no_channel_intro")],
+        [b("Channel Instructions", "owner_channel_instructions")],
+        [b("Back", "owner_strict")],
+    ])
+
+
 def instructions_keyboard():
     return kb([
         [b("Set Text", "instructions_edit"), b("View Text", "instructions_view")],
-        [b("Back", "owner_strict")],
+        [b("Back", "owner_instructions")],
+    ])
+
+
+def channel_instructions_keyboard():
+    return kb([
+        [b("Set Text", "channel_instructions_edit"), b("View Text", "channel_instructions_view")],
+        [b("Back", "owner_instructions")],
     ])
 
 
