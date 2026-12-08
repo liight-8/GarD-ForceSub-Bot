@@ -29,7 +29,8 @@ def test_backup_channels_are_optional_and_target_only_flow_exists():
     main = source("main.py")
     assert "backup_pending = []" in main
     assert "target_channels = await db.get_target_channels()" in main
-    assert "Target Channel NOT CONFIGURED" in main or "TARGET CHANNEL NOT CONFIGURED" in main
+    assert "if not target_channels:" in main
+    assert 'intro or " "' in main
     assert "create_chat_invite_link(" in main
     assert "creates_join_request=True" in main
 
@@ -38,8 +39,8 @@ def test_intro_is_rendered_for_target_only_and_outro_requires_all_targets():
     main = source("main.py")
     assert "if intro:" in main
     assert "if target_channels and not target_pending and not backup_pending:" in main
-    assert "await db.save_instructions(message.text)" in main
-    assert "await db.save_ending_text(message.text)" in main
+    assert "await db.save_instructions(value)" in main
+    assert "await db.save_ending_text(value)" in main
 
 
 def test_strict_entry_join_requests_take_priority_over_request_approval():
@@ -93,3 +94,23 @@ def test_user_start_is_private_chat_only():
 def test_strict_entry_panel_keeps_intro_and_outro_controls():
     assert "Intro" in labels(strict_entry_keyboard())
     assert "Outro" in labels(strict_entry_keyboard())
+
+
+def test_intro_outro_require_explicit_confirmation():
+    main = source("main.py")
+    assert 'callback_data="instructions_confirm"' in main
+    assert 'callback_data="instructions_cancel"' in main
+    assert 'callback_data="ending_confirm"' in main
+    assert 'callback_data="ending_cancel"' in main
+    assert "Flow.instructions_confirm" in main
+    assert "Flow.ending_confirm" in main
+
+
+def test_no_target_channels_show_only_intro():
+    main = source("main.py")
+    assert "if not target_channels:" in main
+    assert 'intro or " "' in main
+    render_start = main.index("async def render_user_post")
+    render_end = main.index("@dp.message(CommandStart())")
+    render_source = main[render_start:render_end]
+    assert "TARGET CHANNEL NOT CONFIGURED" not in render_source

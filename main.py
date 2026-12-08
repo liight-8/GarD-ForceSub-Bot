@@ -115,7 +115,9 @@ class Flow(StatesGroup):
     decline_request = State()
     decline_user_id = State()
     ending_text = State()
+    ending_confirm = State()
     instructions = State()
+    instructions_confirm = State()
     broadcast_content = State()
     broadcast_links = State()
     broadcast_confirm = State()
@@ -240,6 +242,13 @@ async def render_user_post(user_id):
     intro = (await db.get_instructions()).strip()
     outro = await db.get_ending_text()
 
+    # Without any Target Channel there is no verification journey to complete.
+    # Show only the configured Intro; do not display a missing-channel warning,
+    # Backup checklist, or an Outro that would imply successful verification.
+    if not target_channels:
+        await safe_edit(target_message[0], target_message[1], intro or " ", None)
+        return
+
     backup_pending = []
     backup_lines = []
     for channel in backup_channels:
@@ -281,14 +290,6 @@ async def render_user_post(user_id):
     parts = []
     if intro:
         parts.append(intro)
-
-    if not target_channels:
-        parts.append(
-            "TARGET CHANNEL NOT CONFIGURED\n\n"
-            "The owner has not added a Target Channel yet. Please try again later."
-        )
-        await safe_edit(target_message[0], target_message[1], "\n\n".join(parts), None)
-        return
 
     if backup_pending:
         parts.append(
@@ -1446,8 +1447,9 @@ async def ending_edit(callback: CallbackQuery, state: FSMContext):
     await state.clear()
     await state.set_state(Flow.ending_text)
     await callback.message.edit_text(
-        "OUTRO\n\n"
-        "Write the closing or ending note that will appear at the last outro.",
+        "OUTRO SETUP\n\n"
+        "Send the message users should see after completing every Target Channel requirement.\n\n"
+        "The message will not be saved until you press Confirm.",
         reply_markup=back_keyboard("owner_ending_text")
     )
     await callback.answer()
@@ -1459,11 +1461,42 @@ async def ending_save(message: Message, state: FSMContext):
         return
     if not message.text:
         return await message.answer("Please send text only.")
-    await db.save_ending_text(message.text)
+    await state.update_data(ending_text_draft=message.text)
+    await state.set_state(Flow.ending_confirm)
+    await message.answer(
+        "OUTRO PREVIEW\n\n" + message.text,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="Confirm", callback_data="ending_confirm"),
+            InlineKeyboardButton(text="Cancel", callback_data="ending_cancel")
+        ]])
+    )
+
+
+@dp.callback_query(F.data == "ending_confirm")
+async def ending_confirm(callback: CallbackQuery, state: FSMContext):
+    if not is_owner(callback.from_user.id):
+        return await callback.answer("Access denied", show_alert=True)
+    if await state.get_state() != Flow.ending_confirm.state:
+        return await callback.answer("Outro preview expired. Set it again.", show_alert=True)
+    data = await state.get_data()
+    value = (data.get("ending_text_draft") or "").strip()
+    if not value:
+        return await callback.answer("Outro text is empty. Set it again.", show_alert=True)
+    await db.save_ending_text(value)
     await state.clear()
     for audience_user_id in await db.get_all_user_post_ids():
         await render_user_post(audience_user_id)
-    await message.answer("Outro saved.", reply_markup=ending_text_keyboard())
+    await callback.message.edit_text("Outro saved and confirmed.", reply_markup=ending_text_keyboard())
+    await callback.answer("Saved.")
+
+
+@dp.callback_query(F.data == "ending_cancel")
+async def ending_cancel(callback: CallbackQuery, state: FSMContext):
+    if not is_owner(callback.from_user.id):
+        return await callback.answer("Access denied", show_alert=True)
+    await state.clear()
+    await callback.message.edit_text("Outro update cancelled.", reply_markup=ending_text_keyboard())
+    await callback.answer("Cancelled.")
 
 
 @dp.callback_query(F.data == "ending_view")
@@ -1500,20 +1533,44 @@ async def instructions_save(message: Message, state: FSMContext):
         return
 
     if not message.text:
-        return await message.answer(
-            "Please send instructions as text."
-        )
+        return await message.answer("Please send the Intro as text.")
 
-    await db.save_instructions(message.text)
+    await state.update_data(instructions_draft=message.text)
+    await state.set_state(Flow.instructions_confirm)
+    await message.answer(
+        "INTRO PREVIEW\n\n" + message.text,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="Confirm", callback_data="instructions_confirm"),
+            InlineKeyboardButton(text="Cancel", callback_data="instructions_cancel")
+        ]])
+    )
+
+
+@dp.callback_query(F.data == "instructions_confirm")
+async def instructions_confirm(callback: CallbackQuery, state: FSMContext):
+    if not is_owner(callback.from_user.id):
+        return await callback.answer("Access denied", show_alert=True)
+    if await state.get_state() != Flow.instructions_confirm.state:
+        return await callback.answer("Intro preview expired. Set it again.", show_alert=True)
+    data = await state.get_data()
+    value = (data.get("instructions_draft") or "").strip()
+    if not value:
+        return await callback.answer("Intro text is empty. Set it again.", show_alert=True)
+    await db.save_instructions(value)
+    await state.clear()
     for audience_user_id in await db.get_all_user_post_ids():
         await render_user_post(audience_user_id)
+    await callback.message.edit_text("Intro saved and confirmed.", reply_markup=instructions_keyboard())
+    await callback.answer("Saved.")
 
+
+@dp.callback_query(F.data == "instructions_cancel")
+async def instructions_cancel(callback: CallbackQuery, state: FSMContext):
+    if not is_owner(callback.from_user.id):
+        return await callback.answer("Access denied", show_alert=True)
     await state.clear()
-
-    await message.answer(
-        "Intro saved.",
-        reply_markup=instructions_keyboard()
-    )
+    await callback.message.edit_text("Intro update cancelled.", reply_markup=instructions_keyboard())
+    await callback.answer("Cancelled.")
 
 
 @dp.callback_query(F.data == "instructions_view")

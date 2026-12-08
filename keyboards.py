@@ -110,14 +110,14 @@ def scheduled_posts_keyboard(posts):
 
 def instructions_keyboard():
     return kb([
-        [b("Edit Text", "instructions_edit"), b("View Text", "instructions_view")],
+        [b("Set Text", "instructions_edit"), b("View Text", "instructions_view")],
         [b("Back", "owner_strict")],
     ])
 
 
 def ending_text_keyboard():
     return kb([
-        [b("Edit Text", "ending_edit"), b("View Text", "ending_view")],
+        [b("Set Text", "ending_edit"), b("View Text", "ending_view")],
         [b("Back", "owner_strict")],
     ])
 
