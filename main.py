@@ -291,14 +291,6 @@ async def render_user_post(user_id):
     if intro:
         parts.append(intro)
 
-    if not target_channels:
-        parts.append(
-            "TARGET CHANNEL NOT CONFIGURED\n\n"
-            "The owner has not added a Target Channel yet. Please try again later."
-        )
-        await safe_edit(target_message[0], target_message[1], "\n\n".join(parts), None)
-        return
-
     if backup_pending:
         parts.append(
             "HOW TO COMPLETE\n"
