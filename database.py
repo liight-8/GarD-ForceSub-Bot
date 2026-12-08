@@ -1389,7 +1389,20 @@ async def init_hourly_post_v2_tables():
                 next_run TIMESTAMPTZ,
                 status TEXT NOT NULL DEFAULT 'active'
                     CHECK (status IN ('active', 'stopped', 'sent')),
-                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                claimed_at TIMESTAMPTZ,
+                delivery_cycle TIMESTAMPTZ
+            )
+        """)
+        await c.execute("ALTER TABLE gard_hourly_posts ADD COLUMN IF NOT EXISTS claimed_at TIMESTAMPTZ")
+        await c.execute("ALTER TABLE gard_hourly_posts ADD COLUMN IF NOT EXISTS delivery_cycle TIMESTAMPTZ")
+        await c.execute("""
+            CREATE TABLE IF NOT EXISTS gard_hourly_delivery_log (
+                post_id BIGINT NOT NULL REFERENCES gard_hourly_posts(post_id) ON DELETE CASCADE,
+                cycle_key TIMESTAMPTZ NOT NULL,
+                message_index INTEGER NOT NULL,
+                delivered_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                PRIMARY KEY(post_id, cycle_key, message_index)
             )
         """)
         await c.execute("""
@@ -1513,38 +1526,72 @@ async def get_hourly_feature_posts(feature, channel_id):
         return [_decode_hourly_v2_post(row) for row in rows]
 
 
-async def get_due_hourly_posts():
+async def claim_due_hourly_posts():
+    """Atomically claim due jobs so two workers cannot deliver the same post."""
+    async with acquire() as c:
+        async with c.transaction():
+            rows = await c.fetch("""
+                SELECT p.post_id
+                FROM gard_hourly_posts p
+                JOIN gard_hourly_features f ON f.feature=p.feature
+                WHERE f.enabled=TRUE AND p.status='active'
+                  AND p.next_run IS NOT NULL AND p.next_run <= NOW()
+                  AND (p.claimed_at IS NULL OR p.claimed_at < NOW()-INTERVAL '10 minutes')
+                ORDER BY p.next_run, p.post_id
+                FOR UPDATE OF p SKIP LOCKED LIMIT 25
+            """)
+            ids = [row["post_id"] for row in rows]
+            if not ids:
+                return []
+            await c.execute("""
+                UPDATE gard_hourly_posts
+                SET claimed_at=NOW(), delivery_cycle=COALESCE(delivery_cycle, next_run)
+                WHERE post_id=ANY($1::bigint[])
+            """, ids)
+            claimed = await c.fetch(
+                "SELECT * FROM gard_hourly_posts WHERE post_id=ANY($1::bigint[]) ORDER BY next_run, post_id",
+                ids
+            )
+            return [_decode_hourly_v2_post(row) for row in claimed]
+
+
+async def get_hourly_delivered_indexes(post_id, cycle_key):
     async with acquire() as c:
         rows = await c.fetch("""
-            SELECT p.*
-            FROM gard_hourly_posts p
-            JOIN gard_hourly_features f ON f.feature=p.feature
-            WHERE f.enabled=TRUE AND p.status='active'
-              AND p.next_run IS NOT NULL AND p.next_run <= NOW()
-            ORDER BY p.next_run, p.post_id
-        """)
-        return [_decode_hourly_v2_post(row) for row in rows]
+            SELECT message_index FROM gard_hourly_delivery_log
+            WHERE post_id=$1 AND cycle_key=$2
+        """, int(post_id), cycle_key)
+        return {int(row["message_index"]) for row in rows}
 
 
-def _decode_hourly_v2_post(row):
-    import json
-    data = dict(row)
-    for key in ("message_ids", "link_buttons"):
-        if isinstance(data.get(key), str):
-            data[key] = json.loads(data[key])
-    return data
+async def mark_hourly_message_delivered(post_id, cycle_key, message_index):
+    async with acquire() as c:
+        await c.execute("""
+            INSERT INTO gard_hourly_delivery_log(post_id, cycle_key, message_index)
+            VALUES($1, $2, $3) ON CONFLICT(post_id, cycle_key, message_index) DO NOTHING
+        """, int(post_id), cycle_key, int(message_index))
 
 
-async def finish_hourly_post(post_id, next_run=None):
+async def finish_hourly_post(post_id, next_run=None, complete=False):
     async with acquire() as c:
         if next_run is None:
             await c.execute("""
-                UPDATE gard_hourly_posts SET status='sent', next_run=NULL
+                UPDATE gard_hourly_posts
+                SET status='sent', next_run=NULL, claimed_at=NULL, delivery_cycle=NULL
                 WHERE post_id=$1 AND status='active'
             """, post_id)
-        else:
+        elif complete:
             await c.execute("""
-                UPDATE gard_hourly_posts SET next_run=$2
+                UPDATE gard_hourly_posts
+                SET next_run=$2, claimed_at=NULL, delivery_cycle=NULL
+                WHERE post_id=$1 AND status='active'
+            """, post_id, next_run)
+        else:
+            # Retry the same cycle; receipts prevent already-copied messages
+            # from being sent again after a partial delivery.
+            await c.execute("""
+                UPDATE gard_hourly_posts
+                SET next_run=$2, claimed_at=NULL
                 WHERE post_id=$1 AND status='active'
             """, post_id, next_run)
 
