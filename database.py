@@ -362,9 +362,14 @@ async def get_force_channels():
 async def add_force_channel(channel_id, channel_name, invite_link):
     async with acquire() as c:
         async with c.transaction():
+            await c.execute("LOCK TABLE gard_channels IN EXCLUSIVE MODE")
             count = await c.fetchval("SELECT COUNT(*) FROM gard_channels WHERE channel_type='force'")
             if count >= 4:
-                return False, "Maximum 4 force channels allowed."
+                return False, "Maximum 4 Backup Channels allowed."
+            if await c.fetchval("SELECT 1 FROM gard_target_channels WHERE channel_id=$1", int(channel_id)):
+                return False, "This channel is already configured as a Target Channel."
+            if await c.fetchval("SELECT 1 FROM gard_request_approval_channels WHERE channel_id=$1", int(channel_id)):
+                return False, "This channel is already configured in Request Approval."
             exists = await c.fetchval("SELECT 1 FROM gard_channels WHERE channel_id=$1", channel_id)
             if exists:
                 return False, "This channel is already configured."
@@ -388,6 +393,10 @@ async def update_force_channel(channel_id, channel_name, invite_link):
                 channel_id
             )
             if not old_link:
+                return False
+            if await c.fetchval("SELECT 1 FROM gard_target_channels WHERE channel_id=$1", int(channel_id)):
+                return False
+            if await c.fetchval("SELECT 1 FROM gard_request_approval_channels WHERE channel_id=$1", int(channel_id)):
                 return False
             if not await _register_channel_route(c, channel_id, "force"):
                 return False
