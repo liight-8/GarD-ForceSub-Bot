@@ -1338,6 +1338,16 @@ async def add_request_approval_channel(channel_id, channel_name, invite_link):
             exists = await c.fetchval("SELECT 1 FROM gard_request_approval_channels WHERE channel_id=$1", channel_id)
             if exists:
                 return False
+            if await c.fetchval(
+                "SELECT 1 FROM gard_channels WHERE channel_id=$1 AND channel_type='force'",
+                int(channel_id)
+            ):
+                return False
+            if await c.fetchval(
+                "SELECT 1 FROM gard_target_channels WHERE channel_id=$1",
+                int(channel_id)
+            ):
+                return False
             if not await _register_channel_route(c, channel_id, "request_approval"):
                 return False
             if not await _register_invite_route(c, invite_link, channel_id, "request_approval"):
