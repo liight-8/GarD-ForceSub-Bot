@@ -536,6 +536,53 @@ async def add_target_channel(channel_id, channel_name):
             return True, "Target Channel added successfully."
 
 
+async def update_target_channel(old_channel_id, new_channel_id, channel_name):
+    old_channel_id = int(old_channel_id)
+    new_channel_id = int(new_channel_id)
+    async with acquire() as c:
+        async with c.transaction():
+            old = await c.fetchrow(
+                "SELECT position FROM gard_target_channels WHERE channel_id=$1 FOR UPDATE",
+                old_channel_id
+            )
+            if not old:
+                return False, "Target Channel is no longer configured."
+            if old_channel_id == new_channel_id:
+                await c.execute(
+                    "UPDATE gard_target_channels SET channel_name=$2 WHERE channel_id=$1",
+                    old_channel_id, str(channel_name)
+                )
+                return True, "Target Channel updated."
+            if await c.fetchval("SELECT 1 FROM gard_target_channels WHERE channel_id=$1", new_channel_id):
+                return False, "This Target Channel is already configured."
+            if await c.fetchval("SELECT 1 FROM gard_channels WHERE channel_id=$1 AND channel_type='force'", new_channel_id):
+                return False, "This channel is already configured as a Backup Channel."
+            if await c.fetchval("SELECT 1 FROM gard_request_approval_channels WHERE channel_id=$1", new_channel_id):
+                return False, "This channel is already configured in Request Approval."
+            if not await _register_channel_route(c, new_channel_id, "target"):
+                return False, "This channel is assigned to another workspace."
+            old_invites = await c.fetch(
+                "SELECT invite_link FROM gard_target_invites WHERE channel_id=$1",
+                old_channel_id
+            )
+            for item in old_invites:
+                await _unregister_invite_route(c, item["invite_link"])
+            await c.execute("DELETE FROM gard_target_invites WHERE channel_id=$1", old_channel_id)
+            await c.execute("DELETE FROM gard_target_requests WHERE channel_id=$1", old_channel_id)
+            await c.execute("DELETE FROM gard_main_invites WHERE channel_id=$1", old_channel_id)
+            await c.execute("DELETE FROM gard_main_requests WHERE channel_id=$1", old_channel_id)
+            await c.execute("""
+                UPDATE gard_target_channels
+                SET channel_id=$2, channel_name=$3
+                WHERE channel_id=$1
+            """, old_channel_id, new_channel_id, str(channel_name))
+            await c.execute("""
+                UPDATE gard_settings SET value=$2 WHERE key='main_channel_id' AND value=$1
+            """, str(old_channel_id), str(new_channel_id))
+            await _refresh_channel_route(c, old_channel_id)
+            return True, "Target Channel updated successfully."
+
+
 async def remove_target_channel(channel_id):
     async with acquire() as c:
         async with c.transaction():
