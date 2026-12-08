@@ -1252,7 +1252,6 @@ async def target_channel_receive(message: Message, state: FSMContext):
         raw_channel = "@" + raw_channel.rstrip("/").split("/")[-1]
     try:
         channel_id = int(raw_channel)
-        chat = await db.current_bot(bot).get_chat(channel_id)
     except ValueError:
         try:
             chat = await db.current_bot(bot).get_chat(raw_channel)
@@ -1261,6 +1260,11 @@ async def target_channel_receive(message: Message, state: FSMContext):
             return await message.answer(
                 "Send a numeric Channel ID for private channels, or @publicchannel for public channels."
             )
+    else:
+        try:
+            chat = await db.current_bot(bot).get_chat(channel_id)
+        except Exception:
+            return await message.answer("Channel not accessible. Check the ID and add GarD as an administrator.")
     try:
         member = await db.current_bot(bot).get_chat_member(channel_id, db.current_bot(bot).id)
     except Exception as exc:
@@ -1333,7 +1337,6 @@ async def target_edit_receive(message: Message, state: FSMContext):
         raw_channel = "@" + raw_channel.rstrip("/").split("/")[-1]
     try:
         new_channel_id = int(raw_channel)
-        chat = await db.current_bot(bot).get_chat(new_channel_id)
     except ValueError:
         try:
             chat = await db.current_bot(bot).get_chat(raw_channel)
@@ -1342,6 +1345,11 @@ async def target_edit_receive(message: Message, state: FSMContext):
             return await message.answer(
                 "Send a numeric Channel ID for private channels, or @publicchannel for public channels."
             )
+    else:
+        try:
+            chat = await db.current_bot(bot).get_chat(new_channel_id)
+        except Exception:
+            return await message.answer("Channel not accessible. Check the ID and add GarD as an administrator.")
     data = await state.get_data()
     old_channel_id = int(data.get("target_old_channel_id") or 0)
     try:
