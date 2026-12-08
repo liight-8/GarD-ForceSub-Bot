@@ -97,6 +97,7 @@ def feature_router(bot: Bot, owner_id: int, owner_ids=None) -> Router:
             f"Page: {data['page']} / {data['pages']}\n\n"
         )
         rows = []
+        user_buttons = []
         for item in selected:
             name = item["first_name"] or "No name"
             username = f"@{item['username']}" if item["username"] else "No username"
@@ -107,7 +108,14 @@ def feature_router(bot: Bot, owner_id: int, owner_ids=None) -> Router:
                 f"User ID: {item['user_id']}\n"
                 f"Status: {status} · {activity}\n\n"
             )
-            rows.append([button(f"{item['user_id']}", f"stats_all_profile:{owner_id}:{item['user_id']}")])
+            user_buttons.append(
+                button(f"{item['user_id']}", f"stats_all_profile:{owner_id}:{item['user_id']}")
+            )
+            if len(user_buttons) == 2:
+                rows.append(user_buttons)
+                user_buttons = []
+        if user_buttons:
+            rows.append(user_buttons)
         if not selected:
             text += "No audience members have started the bot yet."
         nav = []
