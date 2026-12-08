@@ -217,6 +217,16 @@ async def init_db():
                 PRIMARY KEY(user_id, channel_id)
             )
         """)
+        # Migrate the legacy single Target/Main Channel without losing its setup.
+        await c.execute("""
+            INSERT INTO gard_target_channels(channel_id, channel_name, position)
+            SELECT s.value::bigint, COALESCE(c.channel_name, 'Target Channel'), 1
+            FROM gard_settings s
+            LEFT JOIN gard_channels c ON c.channel_id=s.value::bigint
+            WHERE s.key='main_channel_id'
+              AND s.value ~ '^-?[0-9]+$'
+            ON CONFLICT(channel_id) DO NOTHING
+        """)
         # Move legacy per-user Main Channel request links and pending requests
         # into the multi-target tables. Legacy invite_mode rows are retained for
         # the startup revocation routine below.
@@ -244,16 +254,6 @@ async def init_db():
             DELETE FROM gard_main_requests r
             USING gard_target_channels t
             WHERE r.channel_id=t.channel_id
-        """)
-        # Migrate the legacy single Target/Main Channel without losing its setup.
-        await c.execute("""
-            INSERT INTO gard_target_channels(channel_id, channel_name, position)
-            SELECT s.value::bigint, COALESCE(c.channel_name, 'Target Channel'), 1
-            FROM gard_settings s
-            LEFT JOIN gard_channels c ON c.channel_id=s.value::bigint
-            WHERE s.key='main_channel_id'
-              AND s.value ~ '^-?[0-9]+$'
-            ON CONFLICT(channel_id) DO NOTHING
         """)
         await c.execute("""
             CREATE TABLE IF NOT EXISTS gard_request_approval_channels (
