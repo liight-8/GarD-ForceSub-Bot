@@ -548,6 +548,8 @@ async def get_target_channel(channel_id):
 async def add_target_channel(channel_id, channel_name):
     async with acquire() as c:
         async with c.transaction():
+            # Serialize additions so two equal owners cannot exceed the limit.
+            await c.execute("LOCK TABLE gard_target_channels IN EXCLUSIVE MODE")
             count = int(await c.fetchval("SELECT COUNT(*) FROM gard_target_channels") or 0)
             if count >= 4:
                 return False, "Maximum 4 Target Channels allowed."
