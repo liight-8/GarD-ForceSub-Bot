@@ -89,16 +89,12 @@ def feature_router(bot: Bot, owner_id: int, owner_ids=None) -> Router:
         await target.edit_text(text, reply_markup=profile_keyboard())
 
     async def show_all_users(target, page=1):
-        users = await db.get_all_audience_users()
-        page_size = 10
-        pages = max(1, (len(users) + page_size - 1) // page_size)
-        page = max(1, min(int(page), pages))
-        start = (page - 1) * page_size
-        selected = users[start:start + page_size]
+        data = await db.get_audience_user_page(page, 10)
+        selected = data["users"]
         text = (
             "ALL USERS — YOUR AUDIENCE\n\n"
-            f"Total audience members: {len(users)}\n"
-            f"Page: {page} / {pages}\n\n"
+            f"Total audience members: {data['total']}\n"
+            f"Page: {data['page']} / {data['pages']}\n\n"
         )
         rows = []
         for item in selected:
@@ -115,14 +111,15 @@ def feature_router(bot: Bot, owner_id: int, owner_ids=None) -> Router:
         if not selected:
             text += "No audience members have started the bot yet."
         nav = []
-        if page > 1:
-            nav.append(button("Prev", f"stats_all_page:{page-1}"))
-        if page < pages:
-            nav.append(button("Next", f"stats_all_page:{page+1}"))
+        if data["page"] > 1:
+            nav.append(button("Prev", f"stats_all_page:{data['page']-1}"))
+        if data["page"] < data["pages"]:
+            nav.append(button("Next", f"stats_all_page:{data['page']+1}"))
         if nav:
             rows.append(nav)
         rows.append([button("Back to Statistics", "owner_stats")])
         await target.edit_text(text, reply_markup=InlineKeyboardMarkup(inline_keyboard=rows))
+
 
     def is_main_owner(user_id):
         # Every configured owner ID is equal. The tenant middleware maps each
