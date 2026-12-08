@@ -281,9 +281,9 @@ async def render_user_post(user_id):
             log.warning("Target membership check failed for user %s in %s: %s", user_id, channel["channel_id"], exc)
             done = False
         if done:
-            target_lines.append(f"TARGET {channel['position']} | Done")
+            target_lines.append(f"CHANNEL {channel['position']} | Done")
         else:
-            target_lines.append(f"TARGET {channel['position']} | Pending...")
+            target_lines.append(f"CHANNEL {channel['position']} | Pending...")
             target_pending.append(channel)
 
     if target_channels and not target_pending and not backup_pending:
@@ -305,11 +305,10 @@ async def render_user_post(user_id):
         }
         markup = user_join_keyboard(backup_channels, backup_completed_ids)
     else:
-        parts.append(channel_instructions or (
-            "HOW TO COMPLETE\n"
-            "Join or submit a Join Request for every Target Channel below. "
-            "The Outro will appear after all Target Channels are joined."
-        ))
+        # Instructions are fully owner-controlled; do not show a generic
+        # HOW TO COMPLETE block when the owner has not configured one.
+        if channel_instructions:
+            parts.append(channel_instructions)
         parts.extend(target_lines)
         ready_targets = []
         for channel in target_pending:
@@ -334,11 +333,8 @@ async def render_user_post(user_id):
             item["channel_id"] for item in target_channels
             if item["channel_id"] not in {pending["channel_id"] for pending in target_pending}
         }
-        if len(ready_targets) < len(target_pending):
-            parts.append(
-                "Some Target Channel links could not be generated. "
-                "Please try /start again or contact the owner."
-            )
+        # Keep invite-generation details internal; audience users only see
+        # the channel status and buttons for successfully generated links.
         markup = user_join_keyboard(ready_targets, set(), None)
         # Keep target labels and positions stable while only showing pending targets.
         if not ready_targets:
