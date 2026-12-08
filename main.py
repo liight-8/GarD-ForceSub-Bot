@@ -1496,7 +1496,7 @@ async def ending_save(message: Message, state: FSMContext):
         return await message.answer("Please send text only.")
     await db.save_ending_text(message.text)
     await state.clear()
-    for audience_user_id in await db.get_all_user_ids():
+    for audience_user_id in await db.get_all_user_post_ids():
         await render_user_post(audience_user_id)
     await message.answer("Outro saved.", reply_markup=ending_text_keyboard())
 
@@ -1540,7 +1540,7 @@ async def instructions_save(message: Message, state: FSMContext):
         )
 
     await db.save_instructions(message.text)
-    for audience_user_id in await db.get_all_user_ids():
+    for audience_user_id in await db.get_all_user_post_ids():
         await render_user_post(audience_user_id)
 
     await state.clear()
