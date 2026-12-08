@@ -873,6 +873,14 @@ async def create_broadcast_job(source_chat, source_message, links=None):
             total = int(await c.fetchval(
                 "SELECT COUNT(*) FROM gard_broadcast_recipients WHERE job_id=$1", job_id
             ) or 0)
+            if total == 0:
+                await c.execute(
+                    "UPDATE gard_broadcast_jobs SET status='completed', completed_at=NOW() WHERE job_id=$1",
+                    job_id
+                )
+                await c.execute(
+                    "INSERT INTO gard_broadcasts(total, success, failed) VALUES(0, 0, 0)"
+                )
             return {"job_id": job_id, "total": total}
 
 
@@ -1679,6 +1687,8 @@ async def set_hourly_post_status(post_id, status):
         row = await c.fetchrow("""
             UPDATE gard_hourly_posts
             SET status=$2,
+                claimed_at=NULL,
+                delivery_cycle=NULL,
                 next_run=CASE
                     WHEN $2='stopped' THEN NULL
                     WHEN feature='interval' THEN NOW() + (interval_minutes * INTERVAL '1 minute')
