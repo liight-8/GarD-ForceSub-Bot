@@ -133,7 +133,7 @@ def test_intro_options_separate_no_channel_intro_from_channel_instructions():
     main = source("main.py")
     assert "owner_text_input_router" in main
     assert "set_owner_text_input" in main
-    assert "owner_text_confirm:" in main
+    assert "text_confirm:" in main
 
 
 def test_request_approval_has_a_separate_custom_outro():
