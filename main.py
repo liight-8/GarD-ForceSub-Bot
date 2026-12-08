@@ -1624,9 +1624,22 @@ async def broadcast_confirm(callback: CallbackQuery, state: FSMContext):
 # HTTP HEALTH CHECK FOR RENDER
 
 async def health(request):
+    """Render readiness check for the Telegram API and PostgreSQL dependency."""
+    try:
+        await bot.get_me()
+        async with db.acquire() as conn:
+            await conn.fetchval("SELECT 1")
+    except Exception as exc:
+        log.exception("Health check failed")
+        return web.json_response({
+            "status": "degraded",
+            "bot": "GarD",
+            "error": type(exc).__name__
+        }, status=503)
     return web.json_response({
         "status": "ok",
-        "bot": "GarD"
+        "bot": "GarD",
+        "dependencies": {"telegram": "ok", "database": "ok"}
     })
 
 
