@@ -526,7 +526,7 @@ async def owner_menu(callback: CallbackQuery, state: FSMContext):
             "Add up to 4 public or private Target Channels. Backup Channels are optional, so Target-only setup is supported.\n\n"
             "1. Add GarD as an administrator in each channel.\n"
             "2. Grant Invite Users permission.\n"
-            "3. Add each numeric Channel ID.\n"
+            "3. Add a numeric Channel ID (private) or @username (public).\n"
             "4. Users receive a private Join Request link for each Target Channel.\n\n"
             "Target requests are approved only after all configured Backup requirements are complete. The Outro appears after the user joins every Target Channel."
         )
