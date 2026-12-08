@@ -114,6 +114,7 @@ class Flow(StatesGroup):
     target_edit_id = State()
     target_add_confirm = State()
     force_link = State()
+    force_confirm = State()
     main_link = State()
     decline_request = State()
     decline_user_id = State()
@@ -889,27 +890,39 @@ async def get_force_link(message: Message, state: FSMContext):
         )
 
     data = await state.get_data()
+    await state.update_data(force_link_draft=link)
+    await state.set_state(Flow.force_confirm)
+    action = "Update" if data.get("editing") else "Add"
+    await message.answer(
+        "BACKUP CHANNEL PREVIEW\\n\\n"
+        f"Action: {action}\\nChannel: {data.get('channel_name') or 'Channel'}\\n"
+        f"ID: {data.get('channel_id')}\\n\\n"
+        "Confirm to save this Backup Channel configuration.",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="Confirm", callback_data="force_confirm"),
+            InlineKeyboardButton(text="Cancel", callback_data="force_cancel")
+        ]])
+    )
 
+
+@dp.callback_query(F.data == "force_confirm")
+async def force_confirm(callback: CallbackQuery, state: FSMContext):
+    if not is_owner(callback.from_user.id):
+        return await callback.answer("Access denied", show_alert=True)
+    if await state.get_state() != Flow.force_confirm.state:
+        return await callback.answer("Preview expired. Start again.", show_alert=True)
+    data = await state.get_data()
+    link = (data.get("force_link_draft") or "").strip()
+    if not link:
+        await state.clear()
+        return await callback.answer("Invite link missing. Start again.", show_alert=True)
     if data.get("editing"):
-        success = await db.update_force_channel(
-            data["channel_id"],
-            data["channel_name"],
-            link
-        )
-        result = (
-            "Channel updated successfully."
-            if success else "Channel not found."
-        )
+        success = await db.update_force_channel(data["channel_id"], data["channel_name"], link)
+        result = "Channel updated successfully." if success else "Channel could not be updated. Check that it is still configured."
     else:
-        success, result = await db.add_force_channel(
-            data["channel_id"],
-            data["channel_name"],
-            link
-        )
+        success, result = await db.add_force_channel(data["channel_id"], data["channel_name"], link)
         if success:
             result = "Channel added successfully."
-
-
     await state.clear()
     if success:
         for user_id in await db.get_all_user_post_ids():
@@ -917,11 +930,17 @@ async def get_force_link(message: Message, state: FSMContext):
                 await render_user_post(user_id)
             except Exception:
                 log.exception("Could not refresh Strict Entry post after Backup Channel change for user %s", user_id)
+    await callback.message.edit_text(result, reply_markup=force_sub_keyboard())
+    await callback.answer("Saved." if success else "Not saved.", show_alert=not success)
 
-    await message.answer(
-        result,
-        reply_markup=force_sub_keyboard()
-    )
+
+@dp.callback_query(F.data == "force_cancel")
+async def force_cancel(callback: CallbackQuery, state: FSMContext):
+    if not is_owner(callback.from_user.id):
+        return await callback.answer("Access denied", show_alert=True)
+    await state.clear()
+    await callback.message.edit_text("Backup Channel changes cancelled.", reply_markup=force_sub_keyboard())
+    await callback.answer("Cancelled.")
 
 
 @dp.callback_query(F.data == "force_view")
