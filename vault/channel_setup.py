@@ -235,26 +235,40 @@ async def _link_rotate_mapping_setup(channel_id: int, section: str) -> None:
         sources = await db.list_feature_channels("link_rotate", "source")
         for source in sources:
             await db.create_mapping(source["chat_id"], channel_id, 12)
+            await _ensure_source_link(source["chat_id"])
 
 
 async def _ensure_source_link(source_id: int) -> None:
+    """Create a distinct initial invite for every mapping of this source.
+
+    Mapping links rotate independently; sharing one invite between mappings
+    would let one rotation revoke a link still used by another destination.
+    """
     mappings = await db.list_mappings(source_id=source_id)
     if not mappings:
         return
-    if any(m.get("current_active_invite_link") for m in mappings):
-        return
-    try:
-        link = await current_bot().create_chat_invite_link(
-            chat_id=source_id, name="Private Vault active", creates_join_request=False
-        )
-    except Exception as exc:
-        log.warning("Could not create initial source invite: %s", exc)
+    active_bot = current_bot()
+    if active_bot is None:
+        log.warning("Cannot create initial invite for source %s: bot is not ready", source_id)
         return
     for mapping in mappings:
-        await db.execute(
-            "UPDATE pv_link_mappings SET current_active_invite_link = $2 WHERE id = $1",
-            mapping["id"], link.invite_link,
-        )
+        if mapping.get("current_active_invite_link"):
+            continue
+        try:
+            link = await active_bot.create_chat_invite_link(
+                chat_id=source_id, name=f"Private Vault mapping {mapping['id']}",
+                creates_join_request=False,
+            )
+            await db.execute(
+                "UPDATE pv_link_mappings SET current_active_invite_link = $2 "
+                "WHERE id = $1 AND current_active_invite_link IS NULL",
+                mapping["id"], link.invite_link,
+            )
+        except Exception as exc:
+            log.warning(
+                "Could not create initial invite for source %s mapping %s: %s",
+                source_id, mapping["id"], exc,
+            )
 
 
 _current_bot = None
@@ -271,11 +285,15 @@ def current_bot():
 
 @router.callback_query(F.data.startswith("pv:ch:remove:"))
 async def channel_remove_ask(callback: CallbackQuery) -> None:
-    _, _, _, feature, chat_id = callback.data.split(":", 4)
+    parts = callback.data.split(":")
+    feature = parts[3]
+    section = parts[4] if feature == "link_rotate" and len(parts) == 6 else None
+    chat_id = int(parts[-1])
+    scope = f" / {section}" if section else ""
     await callback.message.edit_text(
-        owner_screen("Remove channel?", f"Remove <code>{chat_id}</code> from <b>{feature}</b> only? Other features keep their own lists."),
+        owner_screen("Remove channel?", f"Remove <code>{chat_id}</code> from <b>{feature}{scope}</b> only?"),
         parse_mode="HTML",
-        reply_markup=remove_confirm_keyboard(feature, int(chat_id)),
+        reply_markup=remove_confirm_keyboard(feature, chat_id, section),
     )
     await answer(callback)
 
