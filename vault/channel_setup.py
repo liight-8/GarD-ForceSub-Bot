@@ -189,6 +189,20 @@ async def channel_confirm(callback: CallbackQuery, state: FSMContext, bot) -> No
         await state.clear()
         await answer(callback, "Session expired.")
         return
+    request_approval_link = None
+    if feature == "request_approval":
+        try:
+            invite = await bot.create_chat_invite_link(
+                chat_id=info["chat_id"],
+                name="Private Vault Request Approval",
+                creates_join_request=True,
+            )
+            request_approval_link = invite.invite_link
+        except Exception as exc:
+            log.exception("Could not create Request Approval link for %s", info["chat_id"])
+            await answer(callback, f"Could not create the join-request link: {type(exc).__name__}", True)
+            return
+
     await db.upsert_channel(
         info["chat_id"], info["title"], info["username"], info["public_link"],
         info["chat_type"], info["rights"]["is_admin"], info["rights"],
@@ -202,6 +216,12 @@ async def channel_confirm(callback: CallbackQuery, state: FSMContext, bot) -> No
     with suppress(Exception):
         await callback.message.delete()
     text = "Channel added to this feature." if added else "Channel is already in this feature."
+    if request_approval_link:
+        text += (
+            "\\n\\n<b>Request Channel Link</b>\\n"
+                       f"<code>{request_approval_link}</code>\\n\\n"
+            "Share this link with users. They will send a join request for approval."
+        )
     await callback.message.answer(
         owner_screen("Done", text),
         parse_mode="HTML",
@@ -237,9 +257,9 @@ async def _link_rotate_mapping_setup(channel_id: int, section: str) -> None:
     if section == "source":
         destinations = await db.list_feature_channels("link_rotate", "destination")
         try:
-            interval = int(await db.get_text("link_rotate_interval_hours") or 12)
+            interval = int(await db.get_text("link_rotate_interval_seconds") or 43200)
         except (TypeError, ValueError):
-            interval = 12
+            interval = 43200
         for dest in destinations:
             await db.create_mapping(channel_id, dest["chat_id"], interval)
         await _ensure_source_link(channel_id)
