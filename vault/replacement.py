@@ -168,8 +168,10 @@ async def start_replacement(bot, post_id: int, operation_type: str) -> str:
             return "superseded"
 
         await db.mark_replacement(owner, "committed", committed_at=utcnow())
-        # A new copy invalidates any queued alert repost / old refresh job.
-        await db.supersede_alert_jobs(post_id)
+        # A normal safety refresh or manual replacement invalidates stale
+        # alert work. An ALERT_REPOST must leave its own claimed job alive.
+        if operation_type != "ALERT_REPOST":
+            await db.supersede_alert_jobs(post_id)
 
         deleted = await safe_delete(bot, latest["destination_chat_id"], op["old_message_id"])
         if not deleted:
