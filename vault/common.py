@@ -23,6 +23,17 @@ async def answer(callback: CallbackQuery, text: str | None = None, alert: bool =
         await callback.answer(text=text, show_alert=alert)
 
 
+async def safe_message_edit(message: Message, text: str, **kwargs) -> bool:
+    """Treat Telegram's identical-message edit response as a harmless no-op."""
+    try:
+        await message.edit_text(text, **kwargs)
+        return True
+    except TelegramBadRequest as exc:
+        if "message is not modified" in str(exc).lower():
+            return True
+        raise
+
+
 async def safe_delete(bot, chat_id: int, message_id: int | None) -> bool:
     if not message_id:
         return False
