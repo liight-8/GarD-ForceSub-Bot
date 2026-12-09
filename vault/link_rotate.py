@@ -273,6 +273,9 @@ async def reupload_channel_posts(callback: CallbackQuery) -> None:
     mappings = await db.list_mappings(destination_id=channel_id)
     posts = []
     for mapping in mappings:
+        # Only include routes that are still fully configured for Link Rotate.
+        if not await db.is_feature_channel("link_rotate", mapping["source_chat_id"], "source"):
+            continue
         posts.extend(await db.list_posts(mapping["id"], ("active", "legacy")))
     posts.sort(key=lambda item: int(item["id"]))
 
