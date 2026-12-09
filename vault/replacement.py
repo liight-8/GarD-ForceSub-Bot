@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import uuid
-from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
+from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton, MessageEntity
 
 from config import LOCK_TTL_SECONDS
 import vault.db as db
@@ -34,22 +34,35 @@ def _label_markup(label: str, url: str) -> InlineKeyboardMarkup:
 
 
 async def send_copy(bot, destination_chat_id: int, content: dict, caption: str,
-                    invite_url: str, label: str):
-    """Publish one fresh copy.  Albums are not used in this product."""
+                    invite_url: str, label: str, raw_entities=None):
+    """Publish one copy while preserving the owner's original Telegram entities."""
     markup = _label_markup(label or "JOIN CHANNEL", invite_url)
     media_type = content.get("type", "text")
     file_id = content.get("file_id")
+    if isinstance(raw_entities, str):
+        raw_entities = json.loads(raw_entities)
+    entities = [MessageEntity(**item) for item in (raw_entities or [])]
     if media_type == "text":
         return await bot.send_message(
             destination_chat_id, caption or content.get("text", ""),
+            entities=entities or None, parse_mode=None,
             reply_markup=markup, disable_web_page_preview=True,
         )
     if media_type == "photo":
-        return await bot.send_photo(destination_chat_id, file_id, caption=caption or None, reply_markup=markup)
+        return await bot.send_photo(
+            destination_chat_id, file_id, caption=caption or None,
+            caption_entities=entities or None, parse_mode=None, reply_markup=markup,
+        )
     if media_type == "video":
-        return await bot.send_video(destination_chat_id, file_id, caption=caption or None, reply_markup=markup)
+        return await bot.send_video(
+            destination_chat_id, file_id, caption=caption or None,
+            caption_entities=entities or None, parse_mode=None, reply_markup=markup,
+        )
     if media_type == "document":
-        return await bot.send_document(destination_chat_id, file_id, caption=caption or None, reply_markup=markup)
+        return await bot.send_document(
+            destination_chat_id, file_id, caption=caption or None,
+            caption_entities=entities or None, parse_mode=None, reply_markup=markup,
+        )
     if media_type == "sticker":
         return await bot.send_sticker(destination_chat_id, file_id, reply_markup=markup)
     raise ValueError(f"Unsupported media type for tracked post: {media_type}")
@@ -102,6 +115,7 @@ async def start_replacement(bot, post_id: int, operation_type: str) -> str:
         try:
             sent = await send_copy(
                 bot, latest["destination_chat_id"], content, caption, link, label,
+                latest.get("entities") or [],
             )
         except Exception as exc:
             attempts = int(op.get("retry_count") or 0) + 1
