@@ -83,7 +83,7 @@ ERROR_DEDUP_WINDOW = timedelta(hours=1)
 DEFAULT_ALERT_TEMPLATE = (
     "✦ New Post Alert 🔔\n"
     "◷ {time} · {channel}\n"
-    "↗ Join now, link badalti rehti hai"
+    "↗ Join Now - Stay Updated"
 )
 DEFAULT_JOIN_BUTTON_LABEL = "JOIN CHANNEL"
 DEFAULT_CONTEXT_TEXT = (

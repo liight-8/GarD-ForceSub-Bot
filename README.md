@@ -37,7 +37,7 @@ Buttons: `Link Rotate | Strict Entry` / `Request Approval` / `Statistics` / `Bro
 ```text
 ✦ New Post Alert 🔔
 ◷ {time} · {channel}
-↗ Join now, link badalti rehti hai
+↗ Join Now - Stay Updated
 ```
 
 `{time}` is the upload time in IST (12-hour) and `{channel}` is the source title. Edit / Preview / Reset are available.

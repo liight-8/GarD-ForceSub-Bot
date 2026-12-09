@@ -45,7 +45,7 @@ def test_alert_block_renders_safe_symbols_and_ist_time():
     block = render_alert(DEFAULT_ALERT_TEMPLATE, uploaded, "Private Source")
     assert "✦ New Post Alert 🔔" in block
     assert "◷ 12:40 PM · Private Source" in block
-    assert "↗ Join now, link badalti rehti hai" in block
+    assert "↗ Join Now - Stay Updated" in block
     assert "black square" not in block
 
 
