@@ -70,10 +70,34 @@ async def _run_alert_job(bot, job: dict) -> None:
     from vault.replacement import start_replacement
 
     posts = await db.list_posts(job["mapping_id"], ("active", "legacy"))
-    if not posts:
-        # A new source upload may have arrived while the reposts were running.
-    # If so, keep this mapping's batch pending until ten minutes after that
-    # latest upload instead of silently dropping the newer alert.
+    if posts:
+        replacement_states = [await db.has_active_replacement(p["id"]) for p in posts]
+        if any(replacement_states):
+            # Keep the intent and due state; re-check after the competing job ends.
+            await db.execute(
+                """
+                UPDATE pv_alert_jobs SET status = 'pending',
+                    due_at = NOW() + INTERVAL '30 seconds', version = version + 1
+                WHERE id = $1
+                """,
+                job["id"],
+            )
+            return
+        for post in posts:
+            result = await start_replacement(bot, post["id"], "ALERT_REPOST")
+            if result in ("deferred", "failed"):
+                await db.execute(
+                    """
+                    UPDATE pv_alert_jobs SET status = 'pending',
+                        due_at = NOW() + INTERVAL '30 seconds', version = version + 1
+                    WHERE id = $1
+                    """,
+                    job["id"],
+                )
+                return
+
+    # A new source upload may have arrived while the reposts were running.
+    # Keep this mapping's batch pending until ten minutes after that upload.
     latest = await db.get_alert_job(job["id"])
     if latest and latest.get("latest_event_at") and job.get("latest_event_at") and latest["latest_event_at"] > job["latest_event_at"]:
         await db.execute(
@@ -86,32 +110,6 @@ async def _run_alert_job(bot, job: dict) -> None:
             job["id"],
         )
         return
-    await db.finish_alert_job(job["id"], "done")
-        return
-    replacement_states = [await db.has_active_replacement(p["id"]) for p in posts]
-    if any(replacement_states):
-        # Keep the intent and due state; re-check after the competing job ends.
-        await db.execute(
-            """
-            UPDATE pv_alert_jobs SET status = 'pending',
-                due_at = NOW() + INTERVAL '30 seconds', version = version + 1
-            WHERE id = $1
-            """,
-            job["id"],
-        )
-        return
-    for post in posts:
-        result = await start_replacement(bot, post["id"], "ALERT_REPOST")
-        if result in ("deferred", "failed"):
-            await db.execute(
-                """
-                UPDATE pv_alert_jobs SET status = 'pending',
-                    due_at = NOW() + INTERVAL '30 seconds', version = version + 1
-                WHERE id = $1
-                """,
-                job["id"],
-            )
-            return
     await db.finish_alert_job(job["id"], "done")
 
 
