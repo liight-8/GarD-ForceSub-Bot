@@ -14,7 +14,7 @@ from aiogram.types import CallbackQuery, Message
 
 from config import TEXT_KEYS
 import vault.db as db
-from vault.common import answer, is_owner, safe_delete
+from vault.common import answer, is_owner, safe_delete, safe_message_edit
 from vault.keyboards import (
     back,
     owner_main_keyboard,
@@ -61,7 +61,7 @@ def _home_keyboard(key: str):
 
 async def _show_texts(callback: CallbackQuery, feature: str) -> None:
     _, keys = TEXT_FEATURES[feature]
-    await callback.message.edit_text(
+    await safe_message_edit(callback.message,
         owner_screen("Texts", "Edit, preview or reset the approved texts."),
         parse_mode="HTML",
         reply_markup=texts_keyboard(feature, keys),
@@ -104,7 +104,7 @@ async def owner_menu(callback: CallbackQuery, state: FSMContext) -> None:
     else:
         return
     with suppress(Exception):
-        await callback.message.edit_text(text, reply_markup=markup, parse_mode="HTML")
+        await safe_message_edit(callback.message,text, reply_markup=markup, parse_mode="HTML")
     await answer(callback)
 
 
@@ -150,7 +150,7 @@ async def text_menu(callback: CallbackQuery, state: FSMContext) -> None:
         await state.clear()
     if action == "view":
         value = await db.get_text(key)
-        await callback.message.edit_text(
+        await safe_message_edit(callback.message,
             owner_screen(
                 "Text",
                 f"<b>{key}</b>\n\n<pre>{escape(value)}</pre>",
@@ -161,19 +161,19 @@ async def text_menu(callback: CallbackQuery, state: FSMContext) -> None:
     elif action == "edit":
         await state.set_state(TextFlow.value)
         await state.update_data(feature=feature, key=key)
-        await callback.message.edit_text(
+        await safe_message_edit(callback.message,
             owner_screen("Edit text", f"Send the new value for <b>{key}</b>.", "Type /cancel to abort."),
             parse_mode="HTML", reply_markup=back(f"pv:txt:{feature}:{key}"),
         )
     elif action == "preview":
         value = await db.get_text(key)
-        await callback.message.edit_text(
+        await safe_message_edit(callback.message,
             owner_screen("Preview", f"<pre>{escape(value)}</pre>", "This is exactly what users will see."),
             parse_mode="HTML", reply_markup=text_editor_keyboard(feature, key),
         )
     elif action == "reset":
         await db.set_text(key, TEXT_KEYS[key])
-        await callback.message.edit_text(
+        await safe_message_edit(callback.message,
             owner_screen("Reset", "Default text restored."),
             parse_mode="HTML", reply_markup=text_editor_keyboard(feature, key),
         )
