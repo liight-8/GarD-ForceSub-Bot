@@ -219,7 +219,8 @@ async def channel_confirm(callback: CallbackQuery, state: FSMContext, bot) -> No
     if request_approval_link:
         text += (
             "\n\n<b>Request Channel Link</b>\n"
-                       f"<code>{request_approval_link}</code>\n\n"
+            f"<a href=\"{request_approval_link}\">Open Request Link</a>\n"
+            f"<code>{request_approval_link}</code>\n\n"
             "Share this link with users. They will send a join request for approval."
         )
     await callback.message.answer(
