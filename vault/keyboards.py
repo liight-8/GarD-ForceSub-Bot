@@ -127,6 +127,7 @@ def strict_entry_home_keyboard() -> InlineKeyboardMarkup:
     return markup([
         [button("Backup", "pv:ch:add:strict_entry:backup"), button("Target", "pv:ch:add:strict_entry:target")],
         [button("View", "pv:se:view"), button("Remove", "pv:se:remove")],
+        [button("Backup Link Type", "pv:se:linkmode")],
         [button("Texts", "pv:se:texts")],
         [button("Back", "pv:home")],
     ])
@@ -249,13 +250,24 @@ def cancel_keyboard(data: str = "pv:bc:cancel") -> InlineKeyboardMarkup:
     return markup([[button("Cancel", data)]])
 
 
-def strict_user_keyboard(backups: list[dict], targets: list[dict], done: dict[int, bool]) -> InlineKeyboardMarkup:
+def strict_backup_link_mode_keyboard(mode: str) -> InlineKeyboardMarkup:
+    direct = mode != "request"
+    return markup([
+        [button("Direct Invite ✓" if direct else "Direct Invite", "pv:se:linkmode:set:direct")],
+        [button("Join Request ✓" if not direct else "Join Request", "pv:se:linkmode:set:request")],
+        [button("Back", "pv:se:home")],
+    ])
+
+
+def strict_user_keyboard(backups: list[dict], targets: list[dict], done: dict[int, bool], backup_link_mode: str = "direct") -> InlineKeyboardMarkup:
     rows = []
+    multiple_backups = len(backups) > 1
     for channel in backups:
         chat_id = channel["chat_id"]
         if done.get(chat_id):
-            rows.append([button("✦", "pv:se:tick")])
-        elif channel.get("public_link"):
+            if multiple_backups:
+                rows.append([button("✦", "pv:se:tick")])
+        elif channel.get("public_link") and backup_link_mode != "request":
             rows.append([url_button("JOIN", channel["public_link"])])
         else:
             rows.append([button("JOIN", f"pv:se:backup:{chat_id}")])
@@ -264,7 +276,6 @@ def strict_user_keyboard(backups: list[dict], targets: list[dict], done: dict[in
         for channel in targets:
             rows.append([button("JOIN", f"pv:se:target:{channel['chat_id']}")])
     return markup(rows)
-
 
 def feature_add_offer(feature: str, chat_id: int, section: str | None = None) -> InlineKeyboardMarkup:
     data = f"pv:ch:offer:{feature}:{section}:{chat_id}" if section else f"pv:ch:offer:{feature}:{chat_id}"
