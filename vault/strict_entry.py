@@ -56,7 +56,7 @@ async def show_backup_link_mode(callback: CallbackQuery) -> None:
     mode = await db.get_text("strict_backup_link_mode") or "direct"
     label = "Direct Invite" if mode == "direct" else "Join Request"
     await callback.message.edit_text(
-        owner_screen("Backup Link Type", f"<blockquote>Current mode: <b>{label}</b>\\n\\nChoose how Backup channel links open for users.</blockquote>"),
+        owner_screen("Backup Link Type", f"<blockquote>Current mode: <b>{label}</b>\n\nChoose how Backup channel links open for users.</blockquote>"),
         parse_mode="HTML", reply_markup=strict_backup_link_mode_keyboard(mode),
     )
     await answer(callback)
@@ -71,7 +71,7 @@ async def set_backup_link_mode(callback: CallbackQuery, bot) -> None:
     await db.set_text("strict_backup_link_mode", mode)
     label = "Direct Invite" if mode == "direct" else "Join Request"
     await callback.message.edit_text(
-        owner_screen("Backup Link Type", f"<blockquote>Current mode: <b>{label}</b>\\n\\nChoose how Backup channel links open for users.</blockquote>"),
+        owner_screen("Backup Link Type", f"<blockquote>Current mode: <b>{label}</b>\n\nChoose how Backup channel links open for users.</blockquote>"),
         parse_mode="HTML", reply_markup=strict_backup_link_mode_keyboard(mode),
     )
     with suppress(Exception):
