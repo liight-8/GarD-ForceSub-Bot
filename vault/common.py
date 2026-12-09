@@ -30,10 +30,13 @@ async def safe_delete(bot, chat_id: int, message_id: int | None) -> bool:
         await bot.delete_message(chat_id=chat_id, message_id=message_id)
         return True
     except TelegramRetryAfter as exc:
-        await asyncio.sleep(max(1, exc.retry_after + 1))
-        with suppress(Exception):
+        await asyncio.sleep(max(1, float(exc.retry_after) + 1))
+        try:
             await bot.delete_message(chat_id=chat_id, message_id=message_id)
-        return True
+            return True
+        except Exception as retry_exc:
+            log.info("safe_delete retry failed (%s): %s", chat_id, retry_exc)
+            return False
     except TelegramBadRequest as exc:
         text = str(exc).lower()
         if "message is not modified" in text:
