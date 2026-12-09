@@ -71,6 +71,23 @@ async def _run_alert_job(bot, job: dict) -> None:
 
     posts = await db.list_posts(job["mapping_id"], ("active", "legacy"))
     if posts:
+        # One fresh invite per alert-reupload batch, not one per post. The
+        # mapping rotation updates every tracked JOIN button and revokes the
+        # old invite only after all button edits have succeeded.
+        from vault.rotation import rotate_mapping
+
+        rotation_result = await rotate_mapping(bot, job["mapping_id"])
+        if rotation_result != "done":
+            await db.execute(
+                """
+                UPDATE pv_alert_jobs SET status = 'pending',
+                    due_at = NOW() + INTERVAL '30 seconds', version = version + 1
+                WHERE id = $1
+                """,
+                job["id"],
+            )
+            return
+
         replacement_states = [await db.has_active_replacement(p["id"]) for p in posts]
         if any(replacement_states):
             # Keep the intent and due state; re-check after the competing job ends.
