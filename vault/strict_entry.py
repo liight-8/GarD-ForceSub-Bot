@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from contextlib import suppress
+from html import escape
 
 from aiogram import Router, F
 from aiogram.filters import CommandStart
@@ -195,49 +196,65 @@ async def _send_join_link(callback: CallbackQuery, bot, channel_id: int, section
     if not channel or not configured:
         await answer(callback, "Channel is no longer configured.", True)
         return
+
     url = channel.get("public_link")
-    if not url and section == "target":
-        existing = await db.get_user_invite(callback.from_user.id, channel_id)
-        active = (
-            existing and existing["status"] == "active"
-            and (not existing.get("expires_at") or existing["expires_at"] > utcnow())
-        )
-        if active:
-            url = existing["invite_link"]
+    if not url:
+        if section == "target":
+            existing = await db.get_user_invite(callback.from_user.id, channel_id)
+            active = (
+                existing and existing["status"] == "active"
+                and (not existing.get("expires_at") or existing["expires_at"] > utcnow())
+            )
+            if active:
+                url = existing["invite_link"]
+            else:
+                try:
+                    invite = await bot.create_chat_invite_link(
+                        chat_id=channel_id, member_limit=1, expire_date=utcnow() + INVITE_TTL,
+                        name=f"PV {callback.from_user.id}",
+                    )
+                    saved = await db.save_user_invite(
+                        callback.from_user.id, channel_id, invite.invite_link, utcnow() + INVITE_TTL
+                    )
+                    url = saved["invite_link"] if saved else invite.invite_link
+                except Exception as exc:
+                    log.warning("Could not create target join link for %s: %s", channel_id, exc)
+                    await answer(callback, "Join link is temporarily unavailable.", True)
+                    return
         else:
             try:
                 invite = await bot.create_chat_invite_link(
-                    chat_id=channel_id, member_limit=1, expire_date=utcnow() + INVITE_TTL,
-                    name=f"PV {callback.from_user.id}",
+                    chat_id=channel_id, expire_date=utcnow() + INVITE_TTL,
+                    name=f"PV backup {callback.from_user.id}",
                 )
-                saved = await db.save_user_invite(
-                    callback.from_user.id, channel_id, invite.invite_link, utcnow() + INVITE_TTL
-                )
-                url = saved["invite_link"] if saved else invite.invite_link
+                url = invite.invite_link
             except Exception as exc:
-                log.warning("Could not create target join link for %s: %s", channel_id, exc)
+                log.warning("Could not create backup join link for %s: %s", channel_id, exc)
                 await answer(callback, "Join link is temporarily unavailable.", True)
                 return
-    elif not url:
-        try:
-            invite = await bot.create_chat_invite_link(
-                chat_id=channel_id, expire_date=utcnow() + INVITE_TTL,
-                name=f"PV backup {callback.from_user.id}",
+
+    # Replace the pressed callback button in-place. Never send a second DM.
+    markup = callback.message.reply_markup
+    if markup:
+        rows = []
+        replaced = False
+        for row in markup.inline_keyboard:
+            new_row = []
+            for item in row:
+                if item.callback_data == callback.data:
+                    new_row.append(InlineKeyboardButton(text="JOIN", url=url))
+                    replaced = True
+                else:
+                    new_row.append(item)
+            rows.append(new_row)
+        if replaced:
+            await callback.message.edit_reply_markup(
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=rows)
             )
-            url = invite.invite_link
-        except Exception as exc:
-            log.warning("Could not create backup join link for %s: %s", channel_id, exc)
-            await answer(callback, "Join link is temporarily unavailable.", True)
+        else:
+            await answer(callback, "This JOIN button is already updated.")
             return
-    await bot.send_message(
-        callback.from_user.id,
-        "<blockquote>Join the channel using the button below.</blockquote>",
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="JOIN", url=url)]
-        ]),
-        parse_mode="HTML",
-    )
-    await answer(callback, "Join link sent")
+    await answer(callback, "JOIN link is ready. Tap JOIN.")
 
 
 @user_router.callback_query(F.data.startswith("pv:se:backup:"))
