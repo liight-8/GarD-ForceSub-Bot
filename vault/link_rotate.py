@@ -31,6 +31,8 @@ from vault.keyboards import (
     global_interval_keyboard,
     new_post_select_keyboard,
     publish_mapping_choice_keyboard,
+    publish_action_keyboard,
+    existing_posts_keyboard,
     retire_list_keyboard,
 )
 from vault.replacement import send_copy
@@ -326,15 +328,58 @@ async def choose_publish_mapping(callback: CallbackQuery, state: FSMContext) -> 
     if not await db.is_feature_channel("link_rotate", mapping["source_chat_id"], "source") or not await db.is_feature_channel("link_rotate", mapping["destination_chat_id"], "destination"):
         await answer(callback, "The Source or Destination was removed. Re-add it first.", True)
         return
-    await state.set_state(PublishFlow.content)
     await state.update_data(mapping_id=mapping_id, destination_id=mapping["destination_chat_id"])
     destination = await db.get_channel(mapping["destination_chat_id"])
     await callback.message.edit_text(
-        owner_screen("New Post", f"Destination: <b>{escape(str((destination or {}).get('title') or mapping['destination_chat_id']))}</b>\n\nSend one text, photo, video or document with an optional caption."),
+        owner_screen("Post", f"Destination: <b>{escape(str((destination or {}).get('title') or mapping['destination_chat_id']))}</b>\n\nChoose whether to publish a new post or replace one already published in this channel."),
         parse_mode="HTML",
-        reply_markup=back("pv:lr:home"),
+        reply_markup=publish_action_keyboard(mapping_id),
     )
     await answer(callback, "Destination selected")
+
+
+@router.callback_query(F.data.startswith("pv:lr:postnew:"))
+async def start_new_post_content(callback: CallbackQuery, state: FSMContext) -> None:
+    mapping_id = int(callback.data.rsplit(":", 1)[1])
+    await state.update_data(mapping_id=mapping_id, replace_post_id=None)
+    await state.set_state(PublishFlow.content)
+    await callback.message.edit_text(
+        owner_screen("Post", "Send one text, photo, video or document with an optional caption."),
+        parse_mode="HTML", reply_markup=back("pv:lr:home"),
+    )
+    await answer(callback)
+
+
+@router.callback_query(F.data.startswith("pv:lr:postreplace:"))
+async def choose_existing_post(callback: CallbackQuery, state: FSMContext) -> None:
+    mapping_id = int(callback.data.rsplit(":", 1)[1])
+    posts = await db.list_posts(mapping_id, ("active", "legacy"))
+    if not posts:
+        await answer(callback, "There are no existing posts in this Destination yet.", True)
+        return
+    await state.update_data(mapping_id=mapping_id, destination_id=(await db.get_mapping(mapping_id))["destination_chat_id"])
+    await callback.message.edit_text(
+        owner_screen("Replace Existing", "Choose the post you want to replace. The old post stays live until the new one is published successfully."),
+        parse_mode="HTML", reply_markup=existing_posts_keyboard(posts, mapping_id),
+    )
+    await answer(callback)
+
+
+@router.callback_query(F.data.startswith("pv:lr:replacepick:"))
+async def pick_existing_post(callback: CallbackQuery, state: FSMContext) -> None:
+    post_id = int(callback.data.rsplit(":", 1)[1])
+    post = await db.get_post(post_id)
+    data = await state.get_data()
+    if not post or post["mapping_id"] != data.get("mapping_id") or post["status"] not in ("active", "legacy"):
+        await answer(callback, "That post is no longer available. Open Post again.", True)
+        return
+    await state.update_data(replace_post_id=post_id, destination_id=post["destination_chat_id"])
+    await state.set_state(PublishFlow.content)
+    await callback.message.edit_text(
+        owner_screen("Replace Post", f"Selected Post #{post_id}. Send the new text, photo, video or document with an optional caption. The existing post will remain live until the replacement is ready."),
+        parse_mode="HTML", reply_markup=back("pv:lr:home"),
+    )
+    await answer(callback, "Post selected")
 
 
 @router.message(StateFilter(PublishFlow.content), F.text | F.photo | F.video | F.document)
@@ -431,6 +476,21 @@ async def _active_alert_block(mapping_id: int) -> str | None:
 async def publish_confirm(callback: CallbackQuery, state: FSMContext, bot) -> None:
     data = await state.get_data()
     mapping_id, destination_id = data["mapping_id"], data["destination_id"]
+    if data.get("replace_post_id"):
+        if not await _finish_replace_existing(bot, state, data):
+            await state.clear()
+            await answer(callback, "Replacement failed; the existing post was kept.", True)
+            await callback.message.edit_text(
+                owner_screen("Replacement failed", "The existing post was kept. Check the bot's channel permissions and try again."),
+                parse_mode="HTML", reply_markup=link_rotate_home_keyboard(),
+            )
+            return
+        await answer(callback, "Post replaced")
+        await callback.message.edit_text(
+            owner_screen("Post replaced", "The new post is live. The previous copy was removed where Telegram allowed deletion."),
+            parse_mode="HTML", reply_markup=link_rotate_home_keyboard(),
+        )
+        return
     count = await db.count_tracked(destination_id)
     if count >= MAX_TRACKED_POSTS:
         await state.set_state(PublishFlow.retires)
@@ -511,6 +571,45 @@ async def retire_confirm_publish(callback: CallbackQuery, state: FSMContext, bot
         owner_screen("Published", "The old post was retired and the new post is tracked."),
         parse_mode="HTML", reply_markup=link_rotate_home_keyboard(),
     )
+
+
+async def _finish_replace_existing(bot, state: FSMContext, data: dict) -> bool:
+    post = await db.get_post(int(data["replace_post_id"]))
+    if not post or post["status"] not in ("active", "legacy"):
+        return False
+    mapping = await db.get_mapping(post["mapping_id"])
+    if not mapping or mapping.get("paused") or not mapping.get("current_active_invite_link"):
+        return False
+    if not await db.is_feature_channel("link_rotate", mapping["source_chat_id"], "source") or not await db.is_feature_channel("link_rotate", post["destination_chat_id"], "destination"):
+        return False
+    label = await db.get_text("join_button_label") or DEFAULT_JOIN_BUTTON_LABEL
+    caption = compose_caption(data["caption"], data["alert_block"])
+    sent = await send_copy(
+        bot, post["destination_chat_id"], data["content"], caption,
+        mapping["current_active_invite_link"], label, data.get("entities") or [],
+        data.get("caption") or "", data.get("alert_block"),
+    )
+    committed = await db.replace_post_content(
+        post["id"], post["version"], sent.message_id, data["content"],
+        data["content"]["type"], data["caption"], data.get("entities") or [],
+        data["alert_block"], data.get("alert_event_at") or as_utc(sent.date),
+        as_utc(sent.date),
+    )
+    if not committed:
+        with suppress(Exception):
+            await safe_delete(bot, post["destination_chat_id"], sent.message_id)
+        return False
+    await db.supersede_alert_jobs(post["id"])
+    deleted = await safe_delete(bot, post["destination_chat_id"], post["active_message_id"])
+    if not deleted:
+        await notify_owner(
+            bot,
+            "<b>Previous post could not be deleted</b>\n\n"
+            f"Post #{post['id']} was replaced successfully, but Telegram did not allow deletion of the previous message. Please remove the old copy manually.",
+            fingerprint=f"postreplace|delete|{post['id']}|{post['active_message_id']}",
+        )
+    await state.clear()
+    return True
 
 
 async def _finish_publish(bot, state: FSMContext, data: dict, retire_id: int | None) -> bool:
