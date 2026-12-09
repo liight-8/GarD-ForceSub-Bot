@@ -198,3 +198,19 @@ def test_strict_entry_uses_editable_backup_instructions_and_has_escape_import():
     assert "from html import escape" in strict
     assert '"strict_context"' in owner
     assert "Backup Instructions" in source("vault/keyboards.py")
+
+
+
+def test_strict_entry_owner_can_customize_backup_and_target_instructions():
+    config = source("config.py")
+    owner = source("vault/owner.py")
+    keys = source("vault/keyboards.py")
+    strict = source("vault/strict_entry.py")
+    assert "strict_target_context" in config
+    assert '"strict_context", "strict_target_context"' in owner
+    assert '"strict_context": "Backup Instructions"' in keys
+    assert '"strict_target_context": "Target Instructions"' in keys
+    assert 'await db.get_text("strict_context")' in strict
+    assert 'await db.get_text("strict_target_context")' in strict
+    assert 'button("Backup", "pv:ch:add:strict_entry:backup")' in keys
+    assert 'button("Target", "pv:ch:add:strict_entry:target")' in keys
