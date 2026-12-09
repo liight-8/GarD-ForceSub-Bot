@@ -23,7 +23,7 @@ def confirm_screen(title: str, details: str) -> str:
 
 
 def mapping_title(m) -> str:
-    return f"Mapping #{m['id']}"
+    return f"Route #{m['id']}"
 
 
 def mapping_details(m, source_title: str | None = None, destination_title: str | None = None) -> str:
