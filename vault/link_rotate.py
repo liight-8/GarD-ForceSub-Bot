@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import uuid
 from html import escape
 from contextlib import suppress
 
@@ -582,34 +583,45 @@ async def _finish_replace_existing(bot, state: FSMContext, data: dict) -> bool:
         return False
     if not await db.is_feature_channel("link_rotate", mapping["source_chat_id"], "source") or not await db.is_feature_channel("link_rotate", post["destination_chat_id"], "destination"):
         return False
-    label = await db.get_text("join_button_label") or DEFAULT_JOIN_BUTTON_LABEL
-    caption = compose_caption(data["caption"], data["alert_block"])
-    sent = await send_copy(
-        bot, post["destination_chat_id"], data["content"], caption,
-        mapping["current_active_invite_link"], label, data.get("entities") or [],
-        data.get("caption") or "", data.get("alert_block"),
-    )
-    committed = await db.replace_post_content(
-        post["id"], post["version"], sent.message_id, data["content"],
-        data["content"]["type"], data["caption"], data.get("entities") or [],
-        data["alert_block"], data.get("alert_event_at") or as_utc(sent.date),
-        as_utc(sent.date),
-    )
-    if not committed:
-        with suppress(Exception):
-            await safe_delete(bot, post["destination_chat_id"], sent.message_id)
+
+    lease = "manual-replace:" + uuid.uuid4().hex
+    lock_key = f"post:{post['id']}"
+    if not await db.try_lock(lock_key, lease, 900):
         return False
-    await db.supersede_alert_jobs(post["id"])
-    deleted = await safe_delete(bot, post["destination_chat_id"], post["active_message_id"])
-    if not deleted:
-        await notify_owner(
-            bot,
-            "<b>Previous post could not be deleted</b>\n\n"
-            f"Post #{post['id']} was replaced successfully, but Telegram did not allow deletion of the previous message. Please remove the old copy manually.",
-            fingerprint=f"postreplace|delete|{post['id']}|{post['active_message_id']}",
+    try:
+        latest = await db.get_post(post["id"])
+        if not latest or latest["version"] != post["version"] or latest["status"] not in ("active", "legacy"):
+            return False
+        label = await db.get_text("join_button_label") or DEFAULT_JOIN_BUTTON_LABEL
+        caption = compose_caption(data["caption"], data["alert_block"])
+        sent = await send_copy(
+            bot, latest["destination_chat_id"], data["content"], caption,
+            mapping["current_active_invite_link"], label, data.get("entities") or [],
+            data.get("caption") or "", data.get("alert_block"),
         )
-    await state.clear()
-    return True
+        committed = await db.replace_post_content(
+            latest["id"], latest["version"], sent.message_id, data["content"],
+            data["content"]["type"], data["caption"], data.get("entities") or [],
+            data["alert_block"], data.get("alert_event_at") or as_utc(sent.date),
+            as_utc(sent.date),
+        )
+        if not committed:
+            with suppress(Exception):
+                await safe_delete(bot, latest["destination_chat_id"], sent.message_id)
+            return False
+        await db.supersede_alert_jobs(latest["id"])
+        deleted = await safe_delete(bot, latest["destination_chat_id"], latest["active_message_id"])
+        if not deleted:
+            await notify_owner(
+                bot,
+                "<b>Previous post could not be deleted</b>\n\n"
+                f"Post #{latest['id']} was replaced successfully, but Telegram did not allow deletion of the previous message. Please remove the old copy manually.",
+                fingerprint=f"postreplace|delete|{latest['id']}|{latest['active_message_id']}",
+            )
+        await state.clear()
+        return True
+    finally:
+        await db.release_lock(lock_key, lease)
 
 
 async def _finish_publish(bot, state: FSMContext, data: dict, retire_id: int | None) -> bool:
