@@ -125,7 +125,7 @@ def alert_keyboard() -> InlineKeyboardMarkup:
 
 def strict_entry_home_keyboard() -> InlineKeyboardMarkup:
     return markup([
-        [button("Add Channel", "pv:ch:add:strict_entry:backup"), button("Add Target", "pv:ch:add:strict_entry:target")],
+        [button("Backup", "pv:ch:add:strict_entry:backup"), button("Target", "pv:ch:add:strict_entry:target")],
         [button("View", "pv:se:view"), button("Remove", "pv:se:remove")],
         [button("Texts", "pv:se:texts")],
         [button("Back", "pv:home")],
@@ -177,7 +177,7 @@ def channel_picker(request_id: int, label: str = "Choose Channel") -> ReplyKeybo
 
 
 def texts_keyboard(feature: str, keys: list[str]) -> InlineKeyboardMarkup:
-    labels = {"strict_context": "Backup Instructions"}
+    labels = {"strict_context": "Backup Instructions", "strict_target_context": "Target Instructions"}
     rows = [[button(labels.get(key, key.replace("_", " ").title()), f"pv:txt:{feature}:{key}")] for key in keys]
     rows.append([button("Back", FEATURE_HOME.get(feature, "pv:home"))])
     return markup(rows)
