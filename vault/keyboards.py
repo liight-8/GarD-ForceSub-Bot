@@ -50,7 +50,7 @@ def link_rotate_channels_keyboard(source_count: int, destination_count: int) -> 
 def link_rotate_channel_list_keyboard(channels: list[dict], section: str) -> InlineKeyboardMarkup:
     rows = []
     for channel in channels:
-        title = channel.get("title") or str(channel["chat_id"])
+        title = (channel.get("title") or str(channel["chat_id"]))[:32]
         rows.append([
             button(f"{title} · {channel['chat_id']}", f"pv:lr:channel:{section}:{channel['chat_id']}"),
             button("Remove", f"pv:ch:remove:link_rotate:{section}:{channel['chat_id']}"),
