@@ -250,7 +250,7 @@ async def show_global_interval(callback: CallbackQuery) -> None:
     except (TypeError, ValueError):
         current = 12
     await callback.message.edit_text(
-        owner_screen("Rotation Interval", f"One interval applies to every Source → Destination route.\\n\\nCurrent interval: <b>{current} hours</b>"),
+        owner_screen("Rotation Interval", f"One interval applies to every Source → Destination route.\n\nCurrent interval: <b>{current} hours</b>"),
         reply_markup=global_interval_keyboard(current), parse_mode="HTML",
     )
     await answer(callback)
@@ -330,7 +330,7 @@ async def choose_publish_mapping(callback: CallbackQuery, state: FSMContext) -> 
     await state.update_data(mapping_id=mapping_id, destination_id=mapping["destination_chat_id"])
     destination = await db.get_channel(mapping["destination_chat_id"])
     await callback.message.edit_text(
-        owner_screen("New Post", f"Destination: <b>{escape(str((destination or {}).get('title') or mapping['destination_chat_id']))}</b>\\n\\nSend one text, photo, video or document with an optional caption."),
+        owner_screen("New Post", f"Destination: <b>{escape(str((destination or {}).get('title') or mapping['destination_chat_id']))}</b>\n\nSend one text, photo, video or document with an optional caption."),
         parse_mode="HTML",
         reply_markup=back("pv:lr:home"),
     )
