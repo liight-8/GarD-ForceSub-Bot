@@ -116,7 +116,7 @@ def publish_mapping_choice_keyboard(mappings: list[dict], channels: dict[int, di
 def publish_action_keyboard(mapping_id: int) -> InlineKeyboardMarkup:
     return markup([
         [button("New Post", f"pv:lr:postnew:{mapping_id}")],
-        [button("Delete Released Post", f"pv:lr:postdelete:{mapping_id}")],
+        [button("Delete Post", f"pv:lr:postdelete:{mapping_id}")],
         [button("Cancel", "pv:lr:home")],
     ])
 
