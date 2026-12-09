@@ -105,7 +105,7 @@ async def show_mappings(callback: CallbackQuery) -> None:
 async def show_link_rotate_channels(callback: CallbackQuery) -> None:
     sources = await db.list_feature_channels("link_rotate", "source")
     destinations = await db.list_feature_channels("link_rotate", "destination")
-    await callback.message.edit_text(
+    await safe_message_edit(callback.message,
         owner_screen(
             "Link Rotate Channels",
             f"Sources: <b>{len(sources)}</b>\nDestinations: <b>{len(destinations)}</b>",
@@ -127,7 +127,7 @@ async def show_link_rotate_channel_list(callback: CallbackQuery) -> None:
         for channel in channels
     ]
     body = "<blockquote>" + ("\n".join(lines) if lines else "No channels added yet.") + "</blockquote>"
-    await callback.message.edit_text(
+    await safe_message_edit(callback.message,
         owner_screen(title, body, "Use Remove beside a channel to detach it safely."),
         reply_markup=link_rotate_channel_list_keyboard(channels, section),
         parse_mode="HTML",
@@ -158,7 +158,7 @@ async def show_link_rotate_channel_detail(callback: CallbackQuery) -> None:
         body += f"\nUsername: @{escape(str(channel['username']))}"
     if right_lines:
         body += "\n\n" + "\n".join(right_lines)
-    await callback.message.edit_text(
+    await safe_message_edit(callback.message,
         owner_screen("Channel Details", body),
         parse_mode="HTML",
         reply_markup=link_rotate_channel_list_keyboard([channel], section),
@@ -186,7 +186,7 @@ async def show_mapping(callback: CallbackQuery) -> None:
         source.get("title") if source else None,
         destination.get("title") if destination else None,
     )
-    await callback.message.edit_text(
+    await safe_message_edit(callback.message,
         owner_screen(
             mapping_title(mapping),
             f"{details}\n<blockquote>Link: {link_state}\nRoute: every {interval_label(mapping['interval_seconds'])}.</blockquote>",
@@ -231,7 +231,7 @@ async def rotate_ask(callback: CallbackQuery) -> None:
     if not mapping:
         await answer(callback, "Mapping not found.")
         return
-    await callback.message.edit_text(
+    await safe_message_edit(callback.message,
         confirm_screen("Rotate now?", f"{mapping_details(mapping)}\n\nA new invite link will be created, all tracked buttons updated, then the old link revoked."),
         reply_markup=confirm_keyboard(f"pv:lr:rotate_confirm:{mapping_id}", f"pv:lr:map:{mapping_id}"),
         parse_mode="HTML",
@@ -254,7 +254,7 @@ async def reupload_start(callback: CallbackQuery) -> None:
     if not channels:
         await answer(callback, "No Destination channels are configured.", True)
         return
-    await callback.message.edit_text(
+    await safe_message_edit(callback.message,
         owner_screen("Re-upload", "Choose the Destination channel whose existing post you want to re-upload."),
         reply_markup=reupload_channel_keyboard(channels),
         parse_mode="HTML",
@@ -281,7 +281,7 @@ async def reupload_channel_posts(callback: CallbackQuery) -> None:
 
     title = escape(str((channel or {}).get("title") or channel_id))
     if not posts:
-        await callback.message.edit_text(
+        await safe_message_edit(callback.message,
             owner_screen("Re-upload", f"No tracked posts were found in <b>{title}</b>."),
             reply_markup=reupload_channel_keyboard(await db.list_feature_channels("link_rotate", "destination")),
             parse_mode="HTML",
@@ -289,7 +289,7 @@ async def reupload_channel_posts(callback: CallbackQuery) -> None:
         await answer(callback)
         return
 
-    await callback.message.edit_text(
+    await safe_message_edit(callback.message,
         owner_screen(
             "Select Post",
             f"Destination: <b>{title}</b>\n\nChoose the post to re-upload. Existing tracked posts are supported, including posts published before this update.",
@@ -320,7 +320,7 @@ async def reupload_post_confirm(callback: CallbackQuery) -> None:
 
     channel = await db.get_channel(post["destination_chat_id"])
     channel_title = escape(str((channel or {}).get("title") or post["destination_chat_id"]))
-    await callback.message.edit_text(
+    await safe_message_edit(callback.message,
         confirm_screen(
             "Confirm Re-upload",
             f"Destination: <b>{channel_title}</b>\nPost: <b>#{post_id}</b>\n\n"
@@ -359,7 +359,7 @@ async def reupload_post_confirmed(callback: CallbackQuery, bot) -> None:
     # or primary-channel invite URL if rotation did not complete.
     rotation_result = await rotate_mapping(bot, mapping["id"])
     if rotation_result != "done":
-        await callback.message.edit_text(
+        await safe_message_edit(callback.message,
             owner_screen(
                 "Re-upload paused",
                 f"Fresh invite rotation could not be completed ({rotation_result}). "
@@ -394,7 +394,7 @@ async def reupload_post_confirmed(callback: CallbackQuery, bot) -> None:
             f"Post #{post_id} could not be re-uploaded. The existing working copy was kept. "
             "Both owners receive an error notification when an operation fails."
         )
-    await callback.message.edit_text(
+    await safe_message_edit(callback.message,
         owner_screen(title, body),
         reply_markup=back("pv:lr:reupload"),
         parse_mode="HTML",
@@ -408,7 +408,7 @@ async def show_global_interval(callback: CallbackQuery) -> None:
         current = int(raw)
     except (TypeError, ValueError):
         current = 43200
-    await callback.message.edit_text(
+    await safe_message_edit(callback.message,
         owner_screen("Rotation Interval", f"One interval applies to every Source → Destination route.\n\nCurrent interval: <b>{interval_label(current)}</b>"),
         reply_markup=global_interval_keyboard(current), parse_mode="HTML",
     )
@@ -429,7 +429,7 @@ async def set_global_interval(callback: CallbackQuery) -> None:
 @router.callback_query(F.data == "pv:lr:alert")
 async def alert_menu(callback: CallbackQuery) -> None:
     template = await db.get_text("alert_template")
-    await callback.message.edit_text(
+    await safe_message_edit(callback.message,
         alert_settings_text(template),
         reply_markup=alert_keyboard(), parse_mode="HTML",
     )
@@ -451,7 +451,7 @@ async def new_post_start(callback: CallbackQuery, state: FSMContext) -> None:
         return
     await state.clear()
     await state.update_data(available_mapping_ids=[m["id"] for m in mappings])
-    await callback.message.edit_text(
+    await safe_message_edit(callback.message,
         owner_screen("Select Channel", "Choose the Destination channel where this post will be published."),
         reply_markup=new_post_select_keyboard(), parse_mode="HTML",
     )
@@ -468,7 +468,7 @@ async def select_publish_destination(callback: CallbackQuery, state: FSMContext)
     if not mappings:
         await answer(callback, "No active routes available. Add or start a route first.", True)
         return
-    await callback.message.edit_text(
+    await safe_message_edit(callback.message,
         owner_screen("Select Destination", "Choose one Destination channel. The matching Source route will supply its active invite link."),
         reply_markup=publish_mapping_choice_keyboard(mappings, channels), parse_mode="HTML",
     )
@@ -487,7 +487,7 @@ async def choose_publish_mapping(callback: CallbackQuery, state: FSMContext) -> 
         return
     await state.update_data(mapping_id=mapping_id, destination_id=mapping["destination_chat_id"])
     destination = await db.get_channel(mapping["destination_chat_id"])
-    await callback.message.edit_text(
+    await safe_message_edit(callback.message,
         owner_screen("Post", f"Destination: <b>{escape(str((destination or {}).get('title') or mapping['destination_chat_id']))}</b>\n\nChoose an action: publish a New Post or delete a previously released post. The Delete action will not remove channel mappings or invite-link settings."),
         parse_mode="HTML",
         reply_markup=publish_action_keyboard(mapping_id),
@@ -500,7 +500,7 @@ async def start_new_post_content(callback: CallbackQuery, state: FSMContext) -> 
     mapping_id = int(callback.data.rsplit(":", 1)[1])
     await state.update_data(mapping_id=mapping_id, replace_post_id=None)
     await state.set_state(PublishFlow.content)
-    await callback.message.edit_text(
+    await safe_message_edit(callback.message,
         owner_screen("Post", "Send one text, photo, video or document with an optional caption."),
         parse_mode="HTML", reply_markup=back("pv:lr:home"),
     )
@@ -518,7 +518,7 @@ async def choose_post_to_delete(callback: CallbackQuery) -> None:
     if not posts:
         await answer(callback, "There are no released posts in this Destination.", True)
         return
-    await callback.message.edit_text(
+    await safe_message_edit(callback.message,
         owner_screen(
             "Delete Post",
             "Choose the released post to delete. This removes only that Destination post and its Link Rotate tracking data. Source/Destination channels, mappings, interval and active invite link will remain.",
@@ -536,7 +536,7 @@ async def ask_delete_post(callback: CallbackQuery) -> None:
     if not post or post["status"] not in ("active", "legacy"):
         await answer(callback, "This post is no longer available.", True)
         return
-    await callback.message.edit_text(
+    await safe_message_edit(callback.message,
         owner_screen(
             "Confirm Delete",
             f"Delete released Post #{post_id} from its Destination channel? The Telegram message and this post's server tracking/replacement records will be permanently deleted. Channel mappings, interval and active invite link will not be changed.",
@@ -568,7 +568,7 @@ async def confirm_delete_post(callback: CallbackQuery, bot) -> None:
         await answer(callback, "Telegram post deleted, but its tracking row was already changed. Please reopen Post to refresh.", True)
         return
     await answer(callback, "Post and its Link Rotate data deleted.")
-    await callback.message.edit_text(
+    await safe_message_edit(callback.message,
         owner_screen(
             "Deleted",
             f"Post #{post_id} and its released-post tracking data were deleted. Your channels, mappings, interval and active invite link remain unchanged. You can publish a fresh post now.",
@@ -676,13 +676,13 @@ async def publish_confirm(callback: CallbackQuery, state: FSMContext, bot) -> No
         if not await _finish_replace_existing(bot, state, data):
             await state.clear()
             await answer(callback, "Replacement failed; the existing post was kept.", True)
-            await callback.message.edit_text(
+            await safe_message_edit(callback.message,
                 owner_screen("Replacement failed", "The existing post was kept. Check the bot's channel permissions and try again."),
                 parse_mode="HTML", reply_markup=link_rotate_home_keyboard(),
             )
             return
         await answer(callback, "Post replaced")
-        await callback.message.edit_text(
+        await safe_message_edit(callback.message,
             owner_screen("Post replaced", "The new post is live. The previous copy was removed where Telegram allowed deletion."),
             parse_mode="HTML", reply_markup=link_rotate_home_keyboard(),
         )
@@ -690,7 +690,7 @@ async def publish_confirm(callback: CallbackQuery, state: FSMContext, bot) -> No
     count = await db.count_tracked(destination_id)
     if count >= MAX_TRACKED_POSTS:
         await state.set_state(PublishFlow.retires)
-        await callback.message.edit_text(
+        await safe_message_edit(callback.message,
             cap_warning(count),
             reply_markup=cap_decision_keyboard(mapping_id), parse_mode="HTML",
         )
@@ -699,13 +699,13 @@ async def publish_confirm(callback: CallbackQuery, state: FSMContext, bot) -> No
     if not await _finish_publish(bot, state, data, retire_id=None):
         await state.clear()
         await answer(callback, "Publish failed", True)
-        await callback.message.edit_text(
+        await safe_message_edit(callback.message,
             owner_screen("Publish failed", "The post could not be published. The existing posts were not changed."),
             parse_mode="HTML", reply_markup=link_rotate_home_keyboard(),
         )
         return
     await answer(callback, "Published")
-    await callback.message.edit_text(
+    await safe_message_edit(callback.message,
         owner_screen("Published", "The post is live and tracked. Its JOIN CHANNEL button will be updated on every rotation."),
         parse_mode="HTML", reply_markup=link_rotate_home_keyboard(),
     )
@@ -715,7 +715,7 @@ async def publish_confirm(callback: CallbackQuery, state: FSMContext, bot) -> No
 async def list_retire(callback: CallbackQuery, state: FSMContext) -> None:
     mapping_id = int(callback.data.split(":")[3])
     posts = await db.list_posts(mapping_id, ("active", "legacy"))
-    await callback.message.edit_text(
+    await safe_message_edit(callback.message,
         owner_screen("Retire one", "Choose the tracked post to retire before publishing the new one."),
         reply_markup=retire_list_keyboard(posts, mapping_id), parse_mode="HTML",
     )
@@ -727,7 +727,7 @@ async def list_retire(callback: CallbackQuery, state: FSMContext) -> None:
 async def retire_ask(callback: CallbackQuery, state: FSMContext) -> None:
     _, _, _, mapping_id, post_id = callback.data.split(":")
     await state.update_data(retire_id=int(post_id))
-    await callback.message.edit_text(
+    await safe_message_edit(callback.message,
         retire_confirm(int(post_id)),
         reply_markup=confirm_keyboard(f"pv:lr:retire_confirm:{mapping_id}:{post_id}", "pv:lr:home"),
         parse_mode="HTML",
@@ -746,7 +746,7 @@ async def retire_confirm_publish(callback: CallbackQuery, state: FSMContext, bot
     deleted = await safe_delete(bot, old["destination_chat_id"], old["active_message_id"])
     if not deleted:
         await answer(callback, "Removal could not be confirmed. Publication aborted; all 20 entries remain.", True)
-        await callback.message.edit_text(
+        await safe_message_edit(callback.message,
             owner_screen("Publication aborted", "The selected old post could not be safely removed or neutralised. Nothing changed."),
             parse_mode="HTML", reply_markup=link_rotate_home_keyboard(),
         )
@@ -756,14 +756,14 @@ async def retire_confirm_publish(callback: CallbackQuery, state: FSMContext, bot
     if not await _finish_publish(bot, state, data, retire_id=old["id"]):
         await state.clear()
         await answer(callback, "Publish failed", True)
-        await callback.message.edit_text(
+        await safe_message_edit(callback.message,
             owner_screen("Publish failed", "The old post was retired, but the new post could not be published."),
             parse_mode="HTML", reply_markup=link_rotate_home_keyboard(),
         )
         return
     await state.clear()
     await answer(callback, "Old post retired; new post published")
-    await callback.message.edit_text(
+    await safe_message_edit(callback.message,
         owner_screen("Published", "The old post was retired and the new post is tracked."),
         parse_mode="HTML", reply_markup=link_rotate_home_keyboard(),
     )
