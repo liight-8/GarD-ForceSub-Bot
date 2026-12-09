@@ -313,6 +313,26 @@ async def create_mapping(source_id: int, destination_id: int, interval_hours: in
     return _dict(row)
 
 
+async def set_link_rotate_interval(hours: int) -> None:
+    """Apply one shared rotation interval to every active route."""
+    hours = int(hours)
+    await execute(
+        "INSERT INTO pv_texts(key, value) VALUES ('link_rotate_interval_hours', $1) "
+        "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+        str(hours),
+    )
+    await execute(
+        """
+        UPDATE pv_link_mappings
+        SET interval_hours = $1::integer,
+            next_run_at = NOW() + ($1::integer * INTERVAL '1 hour'),
+            version = version + 1, updated_at = NOW()
+        WHERE paused = FALSE
+        """,
+        hours,
+    )
+
+
 async def get_mapping(mapping_id: int) -> dict | None:
     return await fetchrow("SELECT * FROM pv_link_mappings WHERE id = $1", mapping_id)
 
