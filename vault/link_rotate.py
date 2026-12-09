@@ -515,6 +515,7 @@ async def _finish_publish(bot, state: FSMContext, data: dict, retire_id: int | N
     sent = await send_copy(
         bot, data["destination_id"], data["content"], caption,
         mapping["current_active_invite_link"], label, data.get("entities") or [],
+        data.get("caption") or "", data.get("alert_block"),
     )
     await db.create_post(
         mapping["id"], data["destination_id"], sent.message_id,
