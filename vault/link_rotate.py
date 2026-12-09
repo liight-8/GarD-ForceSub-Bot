@@ -116,13 +116,14 @@ async def show_link_rotate_channel_detail(callback: CallbackQuery) -> None:
     rights = channel.get("rights") or {}
     right_lines = [f"{key.replace('_', ' ').title()}: {'Yes' if value else 'No'}"
                    for key, value in rights.items() if key != "is_admin"]
+    channel_title = escape(str(channel.get("title") or channel_id))
     body = (
-        f"Name: {channel.get('title') or channel_id}\n"
+        f"Name: {channel_title}\n"
         f"ID: <code>{channel_id}</code>\n"
-        f"Type: {channel.get('chat_type') or 'channel'}\n"
-        f"Username: @{channel['username']}" if channel.get("username") else
-        f"Name: {channel.get('title') or channel_id}\nID: <code>{channel_id}</code>\nType: {channel.get('chat_type') or 'channel'}"
+        f"Type: {channel.get('chat_type') or 'channel'}"
     )
+    if channel.get("username"):
+        body += f"\nUsername: @{escape(str(channel['username']))}"
     if right_lines:
         body += "\n\n" + "\n".join(right_lines)
     await callback.message.edit_text(
