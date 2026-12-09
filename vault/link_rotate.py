@@ -62,6 +62,13 @@ def _channel_label(chat_id: int) -> str:
 
 @router.callback_query(F.data == "pv:lr:mappings")
 async def show_mappings(callback: CallbackQuery) -> None:
+    # Reconcile configured Source/Destination pairs whenever the owner opens
+    # Mappings. This also repairs channels that were saved before a previous
+    # mapping insert failed, without touching detached or removed channels.
+    from vault.channel_setup import _link_rotate_mapping_setup
+
+    for source in await db.list_feature_channels("link_rotate", "source"):
+        await _link_rotate_mapping_setup(source["chat_id"], "source")
     mappings = await db.list_mappings()
     body = "\n".join(f"#{m['id']}: {m['source_chat_id']} → {m['destination_chat_id']}" for m in mappings) or "No mappings yet. Add a Source and a Destination first."
     await callback.message.edit_text(
