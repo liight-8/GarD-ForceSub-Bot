@@ -142,8 +142,8 @@ def test_removed_link_rotate_channels_are_hidden_from_active_tracks():
 def test_user_welcome_messages_use_telegram_blockquotes():
     strict = source("vault/strict_entry.py")
     approval = source("vault/request_approval.py")
-    assert 'f"<blockquote>{welcome}</blockquote>"' in strict
-    assert 'f"<blockquote>{text}</blockquote>"' in approval
+    assert 'f"<blockquote>{escape(welcome)}</blockquote>"' in strict
+    assert 'f"<blockquote>{escape(text)}</blockquote>"' in approval
 
 
 
