@@ -37,7 +37,7 @@ HOMES = {
 }
 TEXT_FEATURES = {
     "link_rotate": ("lr", ["alert_template", "join_button_label"]),
-    "strict_entry": ("se", ["strict_context", "strict_target_context", "strict_welcome", "strict_no_channel"]),
+    "strict_entry": ("se", ["strict_context", "strict_target_context", "strict_no_channel"]),
     "request_approval": ("ra", ["approval_welcome", "request_no_channel"]),
 }
 TEXT_MENUS = {
