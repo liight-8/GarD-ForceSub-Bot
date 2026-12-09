@@ -334,7 +334,7 @@ async def set_mapping_interval(mapping_id: int, hours: int) -> dict | None:
     return await fetchrow(
         """
         UPDATE pv_link_mappings
-        SET interval_hours = $2, next_run_at = NOW() + ($2 * INTERVAL '1 hour'),
+        SET interval_hours = $2::integer, next_run_at = NOW() + ($2::integer * INTERVAL '1 hour'),
             version = version + 1, updated_at = NOW()
         WHERE id = $1 RETURNING *
         """,
