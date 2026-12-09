@@ -118,7 +118,7 @@ async def show_link_rotate_channel_list(callback: CallbackQuery) -> None:
         f"• {escape(str(channel.get('title') or channel['chat_id']))} — <code>{channel['chat_id']}</code>"
         for channel in channels
     ]
-    body = "\n".join(lines) if lines else "No channels added yet."
+    body = "<blockquote>" + ("\n".join(lines) if lines else "No channels added yet.") + "</blockquote>"
     await callback.message.edit_text(
         owner_screen(title, body, "Use Remove beside a channel to detach it safely."),
         reply_markup=link_rotate_channel_list_keyboard(channels, section),
@@ -140,9 +140,11 @@ async def show_link_rotate_channel_detail(callback: CallbackQuery) -> None:
                    for key, value in rights.items() if key != "is_admin"]
     channel_title = escape(str(channel.get("title") or channel_id))
     body = (
+        "<blockquote>"
         f"Name: {channel_title}\n"
         f"ID: <code>{channel_id}</code>\n"
         f"Type: {channel.get('chat_type') or 'channel'}"
+        "</blockquote>"
     )
     if channel.get("username"):
         body += f"\nUsername: @{escape(str(channel['username']))}"
