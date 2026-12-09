@@ -20,6 +20,7 @@ from domain import (
     deployment_obsolete,
     may_commit_replacement,
     next_refresh_at,
+    caption_entities_with_alert,
     retry_after_seconds,
     send_attempts_exhausted,
     utcnow,
@@ -34,14 +35,16 @@ def _label_markup(label: str, url: str) -> InlineKeyboardMarkup:
 
 
 async def send_copy(bot, destination_chat_id: int, content: dict, caption: str,
-                    invite_url: str, label: str, raw_entities=None):
+                    invite_url: str, label: str, raw_entities=None,
+                    owner_caption: str = "", alert_block: str | None = None):
     """Publish one copy while preserving the owner's original Telegram entities."""
     markup = _label_markup(label or "JOIN CHANNEL", invite_url)
     media_type = content.get("type", "text")
     file_id = content.get("file_id")
     if isinstance(raw_entities, str):
         raw_entities = json.loads(raw_entities)
-    entities = [MessageEntity(**item) for item in (raw_entities or [])]
+    entity_data = caption_entities_with_alert(owner_caption, alert_block, raw_entities)
+    entities = [MessageEntity(**item) for item in entity_data]
     if media_type == "text":
         return await bot.send_message(
             destination_chat_id, caption or content.get("text", ""),
@@ -115,7 +118,8 @@ async def start_replacement(bot, post_id: int, operation_type: str) -> str:
         try:
             sent = await send_copy(
                 bot, latest["destination_chat_id"], content, caption, link, label,
-                latest.get("entities") or [],
+                latest.get("entities") or [], latest.get("owner_caption") or "",
+                latest.get("alert_block"),
             )
         except Exception as exc:
             attempts = int(op.get("retry_count") or 0) + 1
