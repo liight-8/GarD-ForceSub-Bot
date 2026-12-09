@@ -32,10 +32,33 @@ def owner_main_keyboard() -> InlineKeyboardMarkup:
 
 def link_rotate_home_keyboard() -> InlineKeyboardMarkup:
     return markup([
-        [button("Mappings", "pv:lr:mappings"), button("New Post", "pv:lr:newpost")],
+        [button("Mappings", "pv:lr:mappings"), button("Channels", "pv:lr:channels")],
+        [button("New Post", "pv:lr:newpost")],
         [button("Alert Text", "pv:lr:alert")],
         [button("Back", "pv:home")],
     ])
+
+
+def link_rotate_channels_keyboard(source_count: int, destination_count: int) -> InlineKeyboardMarkup:
+    return markup([
+        [button(f"Sources ({source_count})", "pv:lr:channels:source"),
+         button(f"Destinations ({destination_count})", "pv:lr:channels:destination")],
+        [button("Back", "pv:lr:home")],
+    ])
+
+
+def link_rotate_channel_list_keyboard(channels: list[dict], section: str) -> InlineKeyboardMarkup:
+    rows = []
+    for channel in channels:
+        title = channel.get("title") or str(channel["chat_id"])
+        rows.append([
+            button(f"{title} · {channel['chat_id']}", f"pv:lr:channel:{section}:{channel['chat_id']}"),
+            button("Remove", f"pv:ch:remove:link_rotate:{section}:{channel['chat_id']}"),
+        ])
+    if not channels:
+        rows.append([button("No channels added", f"pv:lr:channels:{section}")])
+    rows.append([button("Back", "pv:lr:channels")])
+    return markup(rows)
 
 
 def mappings_keyboard(mappings: list[dict]) -> InlineKeyboardMarkup:
@@ -245,8 +268,10 @@ def feature_add_offer(feature: str, chat_id: int, section: str | None = None) ->
     return markup([[button("Add to feature", data), button("Ignore", "pv:ch:ignore")]])
 
 
-def remove_confirm_keyboard(feature: str, chat_id: int) -> InlineKeyboardMarkup:
-    return confirm_keyboard(
-        f"pv:ch:remove_confirm:{feature}:{chat_id}",
-        FEATURE_HOME.get(feature, "pv:home"),
+def remove_confirm_keyboard(feature: str, chat_id: int, section: str | None = None) -> InlineKeyboardMarkup:
+    yes = (
+        f"pv:ch:remove_confirm:{feature}:{section}:{chat_id}"
+        if section else f"pv:ch:remove_confirm:{feature}:{chat_id}"
     )
+    no = f"pv:lr:channels:{section}" if feature == "link_rotate" and section else FEATURE_HOME.get(feature, "pv:home")
+    return confirm_keyboard(yes, no)
