@@ -46,8 +46,11 @@ jobs:
           pip install pytest
       - name: Compile all Python files
         run: python -m compileall -q .
-      - name: Apply Supabase migration to test database
-        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/migrations/001_initial.sql
+      - name: Apply all Supabase migrations to test database
+        run: |
+          for migration in supabase/migrations/*.sql; do
+            psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$migration"
+          done
       - name: Import application modules
         run: python -c "import main, config, domain, vault.db, vault.common, vault.owner, vault.channel_setup, vault.link_rotate, vault.alert, vault.rotation, vault.replacement, vault.strict_entry, vault.request_approval, vault.statistics, vault.broadcast, vault.scheduler"
       - name: Run unit and contract tests
