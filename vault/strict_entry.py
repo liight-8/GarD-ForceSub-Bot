@@ -263,11 +263,6 @@ async def _grant_targets(bot, user_id: int, chat_id: int, backups: list[dict]) -
             await db.save_user_invite(user_id, target["chat_id"], link.invite_link, utcnow() + INVITE_TTL)
         except Exception as exc:
             log.warning("Private target invite failed for %s: %s", user_id, exc)
-    if not await db.welcome_sent(user_id):
-        await db.mark_welcome_sent(user_id)
-        with suppress(Exception):
-            welcome = await db.get_text("strict_welcome")
-            await bot.send_message(user_id, f"<blockquote>{escape(welcome)}</blockquote>", parse_mode="HTML")
 
 
 async def _send_join_link(callback: CallbackQuery, bot, channel_id: int, section: str) -> None:
