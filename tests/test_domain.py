@@ -11,6 +11,7 @@ from domain import (
     backoff_seconds,
     caption_too_long,
     compose_caption,
+    caption_entities_with_alert,
     csv_export,
     deployment_obsolete,
     fingerprint,
@@ -55,6 +56,17 @@ def test_owner_caption_stays_above_alert_block_without_mutating_original_text():
     assert compose_caption("  > quoted\n", "ALERT") == "  > quoted\nALERT"
     assert compose_caption("Only caption", None) == "Only caption"
     assert compose_caption("", "ALERT") == "ALERT"
+
+
+def test_alert_quote_entity_uses_utf16_offsets_and_keeps_original_entities():
+    original = [{"type": "bold", "offset": 0, "length": 4}]
+    entities = caption_entities_with_alert("Hi 😀", "✦ Alert 🔔", original)
+    assert entities[0] == original[0]
+    assert entities[1] == {
+        "type": "blockquote",
+        "offset": len("Hi 😀\\n\\n".encode("utf-16-le")) // 2,
+        "length": len("✦ Alert 🔔".encode("utf-16-le")) // 2,
+    }
 
 
 def test_caption_limits():
