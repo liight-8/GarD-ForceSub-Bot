@@ -90,7 +90,7 @@ DEFAULT_CONTEXT_TEXT = (
     "Join every Backup channel to unlock the Target channels."
 )
 DEFAULT_TARGET_CONTEXT_TEXT = "Join the Target channel using the button below."
- DEFAULT_NO_CHANNEL_TEXT = "Nothing is configured yet. Please try again later."
+DEFAULT_NO_CHANNEL_TEXT = "Nothing is configured yet. Please try again later."
 
 TEXT_KEYS = {
     "alert_template": DEFAULT_ALERT_TEMPLATE,
