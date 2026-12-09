@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+from html import escape
 from contextlib import suppress
 
 from aiogram import Router, F
