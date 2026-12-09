@@ -123,7 +123,7 @@ def test_strict_entry_user_flow_has_join_buttons_and_no_check_or_channel_heading
     assert 'button("JOIN", f"pv:se:backup:{chat_id}")' in keys
     assert 'button("✦", "pv:se:tick")' in keys
     assert 'button("JOIN", f"pv:se:target:{channel[\'chat_id\']}")' in keys
-    assert '"Access Unlocked ✦"' in texts
+    assert '"Access Unlocked ✦"' not in texts
     assert '"No Backup channels are configured."' not in texts
     assert '"Target channels:"' not in texts
     assert 'button("CHECK", "pv:se:check")' not in keys
