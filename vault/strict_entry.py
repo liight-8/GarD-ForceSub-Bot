@@ -110,8 +110,9 @@ async def render_user_screen(bot, user_id: int, chat_id: int, new: bool = False)
         await _grant_targets(bot, user_id, chat_id, backups)
     elif backups_complete and not temporary:
         await _grant_targets(bot, user_id, chat_id, backups)
-    context = await db.get_text("strict_context")
-    text = strict_user_screen(context, backups, targets, done)
+    context = await db.get_text("strict_context") or "Join every Backup channel to unlock the Target channels."
+    target_context = await db.get_text("strict_target_context") or "Join the Target channel using the button below."
+    text = strict_user_screen(context, target_context, backups, targets, done)
     keyboard = strict_user_keyboard(backups, targets, done)
     previous = await db.get_user_screen(user_id)
     if previous and not new:
