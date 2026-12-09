@@ -71,7 +71,22 @@ async def _run_alert_job(bot, job: dict) -> None:
 
     posts = await db.list_posts(job["mapping_id"], ("active", "legacy"))
     if not posts:
-        await db.finish_alert_job(job["id"], "done")
+        # A new source upload may have arrived while the reposts were running.
+    # If so, keep this mapping's batch pending until ten minutes after that
+    # latest upload instead of silently dropping the newer alert.
+    latest = await db.get_alert_job(job["id"])
+    if latest and latest.get("latest_event_at") and job.get("latest_event_at") and latest["latest_event_at"] > job["latest_event_at"]:
+        await db.execute(
+            """
+            UPDATE pv_alert_jobs SET status = 'pending',
+                due_at = latest_event_at + INTERVAL '10 minutes',
+                version = version + 1, updated_at = NOW()
+            WHERE id = $1
+            """,
+            job["id"],
+        )
+        return
+    await db.finish_alert_job(job["id"], "done")
         return
     replacement_states = [await db.has_active_replacement(p["id"]) for p in posts]
     if any(replacement_states):
