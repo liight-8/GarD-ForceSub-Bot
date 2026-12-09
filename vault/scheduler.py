@@ -73,7 +73,8 @@ async def _run_alert_job(bot, job: dict) -> None:
     if not posts:
         await db.finish_alert_job(job["id"], "done")
         return
-    if any(await db.has_active_replacement(p["id"]) for p in posts):
+    replacement_states = [await db.has_active_replacement(p["id"]) for p in posts]
+    if any(replacement_states):
         # Keep the intent and due state; re-check after the competing job ends.
         await db.execute(
             """
