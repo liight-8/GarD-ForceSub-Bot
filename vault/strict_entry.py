@@ -91,7 +91,7 @@ async def render_user_screen(bot, user_id: int, chat_id: int, new: bool = False)
     if not backups and not targets:
         text = await db.get_text("strict_no_channel")
         if new:
-            sent = await bot.send_message(chat_id, f"<blockquote>{text}</blockquote>", parse_mode="HTML")
+            sent = await bot.send_message(chat_id, f"<blockquote>{escape(text)}</blockquote>", parse_mode="HTML")
         else:
             sent = None
         if sent:
@@ -165,7 +165,7 @@ async def _grant_targets(bot, user_id: int, chat_id: int, backups: list[dict]) -
         await db.mark_welcome_sent(user_id)
         with suppress(Exception):
             welcome = await db.get_text("strict_welcome")
-            await bot.send_message(user_id, f"<blockquote>{welcome}</blockquote>", parse_mode="HTML")
+            await bot.send_message(user_id, f"<blockquote>{escape(welcome)}</blockquote>", parse_mode="HTML")
 
 
 async def _send_join_link(callback: CallbackQuery, bot, channel_id: int, section: str) -> None:
