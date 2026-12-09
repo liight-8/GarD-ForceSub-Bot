@@ -136,6 +136,16 @@ async def start_scheduler(bot):
         WHERE rotation_status IN ('running', 'pending')
         """
     )
+    # A process can restart after claiming an alert job. Recover that lease
+    # from the database so the one-minute repost is not stranded as "running".
+    await db.execute(
+        """
+        UPDATE pv_alert_jobs SET status = 'pending',
+            due_at = LEAST(due_at, NOW()), version = version + 1,
+            updated_at = NOW()
+        WHERE status = 'running'
+        """
+    )
     if AsyncIOScheduler is not None:
         scheduler = AsyncIOScheduler(timezone="UTC")
         scheduler.add_job(
