@@ -214,3 +214,22 @@ def test_strict_entry_owner_can_customize_backup_and_target_instructions():
     assert 'await db.get_text("strict_target_context")' in strict
     assert 'button("Backup", "pv:ch:add:strict_entry:backup")' in keys
     assert 'button("Target", "pv:ch:add:strict_entry:target")' in keys
+
+
+
+def test_strict_entry_target_instructions_are_loaded_and_rendered():
+    config = source("config.py")
+    texts = source("vault/texts.py")
+    strict = source("vault/strict_entry.py")
+    assert 'DEFAULT_TARGET_CONTEXT_TEXT = "Join the Target channel using the button below."' in config
+    assert '"strict_target_context": DEFAULT_TARGET_CONTEXT_TEXT' in config
+    assert "target_context: str" in texts
+    assert 'await db.get_text("strict_target_context")' in strict
+    assert "strict_user_screen(context, target_context, backups, targets, done)" in strict
+    assert "DEFAULT_TARGET_CONTEXT_TEXT" in texts
+
+
+def test_strict_entry_target_text_uses_target_phase_for_target_only_and_after_backup():
+    texts = source("vault/texts.py")
+    assert "selected = target_context or DEFAULT_TARGET_CONTEXT_TEXT" in texts
+    assert "selected = context or DEFAULT_CONTEXT_TEXT" in texts
