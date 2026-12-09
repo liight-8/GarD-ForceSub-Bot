@@ -262,11 +262,11 @@ async def show_global_interval(callback: CallbackQuery) -> None:
 @router.callback_query(F.data.startswith("pv:lr:global_int:"))
 async def set_global_interval(callback: CallbackQuery) -> None:
     hours = int(callback.data.rsplit(":", 1)[1])
-    if hours not in INTERVAL_HOURS:
+    if hours not in INTERVAL_SECONDS:
         await answer(callback)
         return
     await db.set_link_rotate_interval(hours)
-    await answer(callback, f"Shared interval set to {hours} hours", True)
+    await answer(callback, f"Shared interval set to {interval_label(hours)}", True)
     await show_global_interval(callback)
 
 
