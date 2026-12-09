@@ -154,3 +154,17 @@ def test_strict_entry_screens_refresh_after_channel_configuration_changes():
     assert "SELECT user_id, chat_id FROM pv_user_screens WHERE kind = 'strict_entry'" in strict
     assert "await _refresh_strict_entry_users(bot)" in channels
     assert "reply_markup=None, parse_mode=\"HTML\"" in strict
+
+
+
+def test_owner_status_and_identity_details_are_quoted_across_features():
+    link = source("vault/link_rotate.py")
+    stats = source("vault/statistics.py")
+    broadcast = source("vault/broadcast.py")
+    approval = source("vault/request_approval.py")
+    strict = source("vault/strict_entry.py")
+    assert '"<blockquote>"' in link or '<blockquote>Track ' in link
+    assert '"<blockquote>"' in stats
+    assert '"<blockquote>"' in broadcast
+    assert '"<blockquote>"' in approval
+    assert '"<blockquote>"' in strict
