@@ -77,7 +77,7 @@ def test_alert_batching_and_47_hour_refresh():
     alert = source("vault/alert.py")
     keys = source("vault/keyboards.py")
     sched = source("vault/scheduler.py")
-    assert "INTERVAL '10 minutes'" in source("vault/db.py")
+    assert "INTERVAL '1 minute'" in source("vault/db.py")
     assert "REFRESH_LEAD = timedelta(hours=47)" in source("config.py")
     assert "47 * INTERVAL '1 hour'" in source("vault/db.py")
     assert "status IN ('pending', 'running')" in sql
