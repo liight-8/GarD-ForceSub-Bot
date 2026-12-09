@@ -66,7 +66,7 @@ WEBHOOK_PATH = os.getenv("WEBHOOK_PATH", "/webhook").strip() or "/webhook"
 PORT = _env_int("PORT", 10000)
 
 # Spec v2.2 §4, §5, §10.  These are product rules, not tunable per deployment.
-INTERVAL_HOURS = (4, 6, 8, 10, 12, 24)
+INTERVAL_HOURS = (2, 4, 6, 8, 10, 12, 24)
 DEFAULT_INTERVAL_HOURS = 12
 MAX_TRACKED_POSTS = 20
 ALERT_WINDOW = timedelta(minutes=10)
