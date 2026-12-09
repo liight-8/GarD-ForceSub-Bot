@@ -297,39 +297,39 @@ async def remove_channel_everywhere(channel_id: int) -> list[str]:
 # Link Rotate mappings.
 # --------------------------------------------------------------------------
 
-async def create_mapping(source_id: int, destination_id: int, interval_hours: int, now=None) -> dict | None:
+async def create_mapping(source_id: int, destination_id: int, interval_seconds: int, now=None) -> dict | None:
     row = await fetchrow(
         """
-        INSERT INTO pv_link_mappings(source_chat_id, destination_chat_id, interval_hours, next_run_at)
-        VALUES ($1,$2,$3,COALESCE($4, NOW() + ($3::integer * INTERVAL '1 hour')))
+        INSERT INTO pv_link_mappings(source_chat_id, destination_chat_id, interval_seconds, next_run_at)
+        VALUES ($1,$2,$3,COALESCE($4, NOW() + ($3::integer * INTERVAL '1 second')))
         ON CONFLICT (source_chat_id, destination_chat_id) DO NOTHING
         RETURNING *
         """,
         source_id,
         destination_id,
-        interval_hours,
+        interval_seconds,
         now,
     )
     return _dict(row)
 
 
-async def set_link_rotate_interval(hours: int) -> None:
-    """Apply one shared rotation interval to every active route."""
-    hours = int(hours)
+async def set_link_rotate_interval(seconds: int) -> None:
+    """Apply one shared interval in seconds to every active route."""
+    seconds = int(seconds)
     await execute(
-        "INSERT INTO pv_texts(key, value) VALUES ('link_rotate_interval_hours', $1) "
+        "INSERT INTO pv_texts(key, value) VALUES ('link_rotate_interval_seconds', $1) "
         "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
-        str(hours),
+        str(seconds),
     )
     await execute(
         """
         UPDATE pv_link_mappings
-        SET interval_hours = $1::integer,
+        SET interval_seconds = $1::integer,
             next_run_at = CASE WHEN paused THEN next_run_at
-                               ELSE NOW() + ($1::integer * INTERVAL '1 hour') END,
+                               ELSE NOW() + ($1::integer * INTERVAL '1 second') END,
             updated_at = NOW()
         """,
-        hours,
+        seconds,
     )
 
 
@@ -349,17 +349,17 @@ async def list_mappings(source_id: int | None = None, destination_id: int | None
     return await fetch(f"SELECT * FROM pv_link_mappings{where} ORDER BY id", *args)
 
 
-async def set_mapping_interval(mapping_id: int, hours: int) -> dict | None:
-    """Changing the interval applies immediately: next = now + interval."""
+async def set_mapping_interval(mapping_id: int, seconds: int) -> dict | None:
+    """Changing the shared interval applies immediately: next = now + interval."""
     return await fetchrow(
         """
         UPDATE pv_link_mappings
-        SET interval_hours = $2::integer, next_run_at = NOW() + ($2::integer * INTERVAL '1 hour'),
+        SET interval_seconds = $2::integer, next_run_at = NOW() + ($2::integer * INTERVAL '1 second'),
             version = version + 1, updated_at = NOW()
         WHERE id = $1 RETURNING *
         """,
         mapping_id,
-        hours,
+        seconds,
     )
 
 
@@ -369,7 +369,7 @@ async def set_mapping_paused(mapping_id: int, paused: bool, restart: bool = Fals
         """
         UPDATE pv_link_mappings SET paused = $2,
             next_run_at = CASE WHEN $2 THEN next_run_at
-                          WHEN $3 THEN NOW() + (interval_hours * INTERVAL '1 hour')
+                          WHEN $3 THEN NOW() + (interval_seconds * INTERVAL '1 second')
                           ELSE next_run_at END,
             version = version + 1, updated_at = NOW()
         WHERE id = $1 RETURNING *
@@ -421,7 +421,7 @@ async def commit_rotation(mapping_id: int, version: int, next_run_at) -> dict | 
             pending_new_link = NULL,
             invite_link_version = invite_link_version + 1,
             rotation_status = 'idle',
-            next_run_at = COALESCE($3, NOW() + (interval_hours * INTERVAL '1 hour')),
+            next_run_at = COALESCE($3, NOW() + (interval_seconds * INTERVAL '1 second')),
             version = version + 1, updated_at = NOW()
         WHERE id = $1 AND version = $2
         RETURNING *
