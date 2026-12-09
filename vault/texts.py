@@ -85,45 +85,21 @@ def retire_confirm(old_message_id: int) -> str:
     )
 
 
-def strict_user_screen(context: str, backups: list[dict], targets: list[dict], done: dict[int, bool]) -> str:
-    # With Target-only configuration, show no Backup instructions at all.
+def strict_user_screen(context: str, target_context: str, backups: list[dict], targets: list[dict], done: dict[int, bool]) -> str:
+    if not backups and not targets:
+        return "\\u2063"
+    backups_complete = bool(backups) and all(done.get(c["chat_id"], False) for c in backups)
+    # Target-only setup skips Backup instructions entirely.
     if not backups:
-        return "\u2063"
-    # Replace the old built-in CHECK instruction without touching owner-customised text.
-    legacy_default = "Complete the steps below to continue. Join every Backup channel, then press CHECK."
-    if context.strip() == legacy_default:
-        context = DEFAULT_CONTEXT_TEXT
-    lines = [context.strip()] if context and context.strip() else []
-    complete = all(done.get(c["chat_id"], False) for c in backups)
-    if complete:
+        selected = target_context
+        lines = [selected.strip()] if selected and selected.strip() else []
+    elif backups_complete:
+        selected = target_context
+        lines = [selected.strip()] if selected and selected.strip() else []
         lines.append("Access Unlocked ✦")
-    content = escape("\n\n".join(lines))
-    return f"<blockquote>{content}</blockquote>" if content else "<blockquote>Join every Backup channel to continue.</blockquote>"
+    else:
+        selected = context
+        lines = [selected.strip()] if selected and selected.strip() else []
+    content = escape("\\n\\n".join(lines))
+    return f"<blockquote>{content}</blockquote>" if content else "\\u2063"
 
-
-def _channel_name(channel: dict) -> str:
-    return channel.get("title") or str(channel.get("chat_id"))
-
-
-def channel_notification(title: str, chat_id: int, link: str | None, reason: str) -> str:
-    link_line = f"\nInvite: {link}" if link else "\nNo invite link available."
-    return (
-        f"<b>Channel update</b>\n"
-        f"<blockquote>{reason}\n{escape(title)} (<code>{chat_id}</code>){escape(link_line)}</blockquote>"
-    )
-
-
-def no_channel_text(fallback: str) -> str:
-    return fallback or DEFAULT_ALERT_TEMPLATE
-
-
-def owner_error(title: str, detail: str) -> str:
-    return f"<b>{title}</b>\n\n{detail}"
-
-
-def broadcast_report(total: int, sent: int, failed: int, blocked: int, cancelled: bool) -> str:
-    return owner_screen(
-        "Broadcast finished" if not cancelled else "Broadcast cancelled",
-        f"Attempted: {total}\nSent: {sent}\nFailed: {failed}\nBlocked: {blocked}",
-        "Only users who started the bot receive broadcasts.",
-    )
