@@ -167,6 +167,12 @@ async def change_interval(callback: CallbackQuery) -> None:
 async def toggle_pause(callback: CallbackQuery) -> None:
     _, _, _, mapping_id, value = callback.data.split(":")
     paused = bool(int(value))
+    if not paused:
+        mapping = await db.get_mapping(int(mapping_id))
+        if not mapping or not await db.is_feature_channel("link_rotate", mapping["source_chat_id"], "source") or not await db.is_feature_channel("link_rotate", mapping["destination_chat_id"], "destination"):
+            await answer(callback, "Re-add the missing Source and Destination before starting this mapping.", True)
+            await show_mapping(callback)
+            return
     await db.set_mapping_paused(int(mapping_id), paused, restart=not paused)
     await answer(callback, "Paused" if paused else "Started (full interval from now)")
     await show_mapping(callback)
@@ -207,7 +213,14 @@ async def alert_menu(callback: CallbackQuery) -> None:
 
 @router.callback_query(F.data == "pv:lr:newpost")
 async def new_post_start(callback: CallbackQuery, state: FSMContext) -> None:
-    mappings = [m for m in await db.list_mappings() if m.get("current_active_invite_link")]
+    mappings = []
+    for mapping in await db.list_mappings():
+        if not mapping.get("current_active_invite_link") or mapping.get("paused"):
+            continue
+        source_ready = await db.is_feature_channel("link_rotate", mapping["source_chat_id"], "source")
+        destination_ready = await db.is_feature_channel("link_rotate", mapping["destination_chat_id"], "destination")
+        if source_ready and destination_ready:
+            mappings.append(mapping)
     if not mappings:
         await answer(callback, "Add a Source and Destination first, with an active invite link.", True)
         return
@@ -419,6 +432,13 @@ async def _finish_publish(bot, state: FSMContext, data: dict, retire_id: int | N
             bot,
             "<b>Publish failed</b>\n\nThe mapping no longer exists.",
             fingerprint=f"publish|mapping|{data['mapping_id']}",
+        )
+        return False
+    if mapping.get("paused") or not await db.is_feature_channel("link_rotate", mapping["source_chat_id"], "source") or not await db.is_feature_channel("link_rotate", mapping["destination_chat_id"], "destination"):
+        await notify_owner(
+            bot,
+            "<b>Publish blocked</b>\\n\\nThis mapping is paused or one of its channels was removed. Re-add both channels and start the mapping before publishing.",
+            fingerprint=f"publish|detached|{mapping['id']}",
         )
         return False
     if not mapping.get("current_active_invite_link"):
