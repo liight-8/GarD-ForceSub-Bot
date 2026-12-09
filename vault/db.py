@@ -672,13 +672,15 @@ async def mark_replacement(operation_id: str, status: str, **fields) -> None:
         "new_message_id", "started_at", "sent_at", "committed_at",
         "retry_count", "last_error_code", "lease_until",
     }
-    updates, args = [], [operation_id]
+    # Reserve $1 for operation_id and $2 for status. Optional fields
+    # must start at $3; otherwise asyncpg receives more arguments than the
+    # highest placeholder when a field such as started_at is supplied.
+    updates, args = [], [operation_id, status]
     for key, val in fields.items():
         if key in allowed:
             args.append(val)
             updates.append(f"{key} = ${len(args)}")
     updates.append("status = $2")
-    args.insert(1, status)
     await execute(
         f"UPDATE pv_replacement_operations SET {', '.join(updates)} WHERE operation_id = $1",
         *args,
