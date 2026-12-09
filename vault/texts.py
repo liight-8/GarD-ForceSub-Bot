@@ -7,6 +7,7 @@ from html import escape
 from config import (
     DEFAULT_ALERT_TEMPLATE,
     DEFAULT_CONTEXT_TEXT,
+    DEFAULT_TARGET_CONTEXT_TEXT,
     INTERVAL_HOURS,
     MAX_TRACKED_POSTS,
 )
@@ -87,19 +88,17 @@ def retire_confirm(old_message_id: int) -> str:
 
 def strict_user_screen(context: str, target_context: str, backups: list[dict], targets: list[dict], done: dict[int, bool]) -> str:
     if not backups and not targets:
-        return "\\u2063"
+        return "\u2063"
     backups_complete = bool(backups) and all(done.get(c["chat_id"], False) for c in backups)
-    # Target-only setup skips Backup instructions entirely.
     if not backups:
-        selected = target_context
-        lines = [selected.strip()] if selected and selected.strip() else []
+        selected = target_context or DEFAULT_TARGET_CONTEXT_TEXT
+        lines = [selected.strip()] if selected.strip() else []
     elif backups_complete:
-        selected = target_context
-        lines = [selected.strip()] if selected and selected.strip() else []
+        selected = target_context or DEFAULT_TARGET_CONTEXT_TEXT
+        lines = [selected.strip()] if selected.strip() else []
         lines.append("Access Unlocked ✦")
     else:
-        selected = context
-        lines = [selected.strip()] if selected and selected.strip() else []
-    content = escape("\\n\\n".join(lines))
-    return f"<blockquote>{content}</blockquote>" if content else "\\u2063"
-
+        selected = context or DEFAULT_CONTEXT_TEXT
+        lines = [selected.strip()] if selected.strip() else []
+    content = escape("\n\n".join(lines))
+    return f"<blockquote>{content}</blockquote>" if content else "\u2063"
