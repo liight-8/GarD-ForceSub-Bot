@@ -13,7 +13,7 @@ from aiogram.types import CallbackQuery, ChatMemberUpdated, Message, InlineKeybo
 from config import INVITE_TTL
 import vault.db as db
 from domain import utcnow
-from vault.common import answer, is_owner, notify_owner, safe_delete, touch
+from vault.common import answer, is_owner, notify_owner, safe_delete, touch, safe_message_edit
 from vault.keyboards import back, strict_user_keyboard, strict_backup_link_mode_keyboard
 from vault.texts import owner_screen, strict_user_screen
 
@@ -37,14 +37,14 @@ async def strict_manage(callback: CallbackQuery) -> None:
     if callback.data.endswith("view"):
         lines = [f"<b>{c['section']}</b>: {c['title']} (<code>{c['chat_id']}</code>)" for c in channels]
         body = "<blockquote>" + ("\n".join(lines) or "No channels configured.") + "</blockquote>"
-        await callback.message.edit_text(
+        await safe_message_edit(callback.message,
             owner_screen("Strict Entry channels", body),
             parse_mode="HTML", reply_markup=back("pv:se:home"),
         )
     else:
         from vault.keyboards import channel_remove_keyboard
 
-        await callback.message.edit_text(
+        await safe_message_edit(callback.message,
             owner_screen("Remove channel", "Select a channel. Other features keep their own lists."),
             reply_markup=channel_remove_keyboard("strict_entry", channels), parse_mode="HTML",
         )
@@ -55,7 +55,7 @@ async def strict_manage(callback: CallbackQuery) -> None:
 async def show_backup_link_mode(callback: CallbackQuery) -> None:
     mode = await db.get_text("strict_backup_link_mode") or "direct"
     label = "Direct Invite" if mode == "direct" else "Join Request"
-    await callback.message.edit_text(
+    await safe_message_edit(callback.message,
         owner_screen("Backup Link Type", f"<blockquote>Current mode: <b>{label}</b>\n\nChoose how Backup channel links open for users.</blockquote>"),
         parse_mode="HTML", reply_markup=strict_backup_link_mode_keyboard(mode),
     )
@@ -70,7 +70,7 @@ async def set_backup_link_mode(callback: CallbackQuery, bot) -> None:
         return
     await db.set_text("strict_backup_link_mode", mode)
     label = "Direct Invite" if mode == "direct" else "Join Request"
-    await callback.message.edit_text(
+    await safe_message_edit(callback.message,
         owner_screen("Backup Link Type", f"<blockquote>Current mode: <b>{label}</b>\n\nChoose how Backup channel links open for users.</blockquote>"),
         parse_mode="HTML", reply_markup=strict_backup_link_mode_keyboard(mode),
     )
