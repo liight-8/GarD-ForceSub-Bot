@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import re
 from datetime import datetime, timezone
 from typing import Iterable
@@ -72,12 +73,21 @@ def compose_caption(owner_caption: str, alert_block: str | None) -> str:
 
 
 def caption_entities_with_alert(owner_caption: str, alert_block: str | None, raw_entities=None) -> list[dict]:
-    """Preserve original Telegram entities and quote only the appended alert block.
+    """Normalize stored Telegram entities and quote only the appended alert.
 
-    Telegram entity offsets and lengths use UTF-16 code units, not Python
-    character indexes, so this helper handles emoji and other astral symbols.
+    Some older rows contain a JSONB array of JSON-encoded entity strings
+    instead of objects. Decode those entries so every send/edit path receives
+    dictionaries suitable for aiogram MessageEntity(**item).
     """
-    entities = list(raw_entities or [])
+    entities = []
+    for item in raw_entities or []:
+        if isinstance(item, str):
+            try:
+                item = json.loads(item)
+            except (TypeError, ValueError):
+                continue
+        if isinstance(item, dict):
+            entities.append(item)
     if not alert_block:
         return entities
     owner_caption = owner_caption or ""
