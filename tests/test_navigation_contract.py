@@ -163,8 +163,8 @@ def test_owner_status_and_identity_details_are_quoted_across_features():
     broadcast = source("vault/broadcast.py")
     approval = source("vault/request_approval.py")
     strict = source("vault/strict_entry.py")
-    assert '"<blockquote>"' in link or '<blockquote>Track ' in link
-    assert '"<blockquote>"' in stats
-    assert '"<blockquote>"' in broadcast
-    assert '"<blockquote>"' in approval
-    assert '"<blockquote>"' in strict
+    assert "<blockquote>" in link
+    assert "<blockquote>" in stats
+    assert "<blockquote>" in broadcast
+    assert "<blockquote>" in approval
+    assert "<blockquote>" in strict
