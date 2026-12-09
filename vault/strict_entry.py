@@ -7,7 +7,7 @@ from contextlib import suppress
 
 from aiogram import Router, F
 from aiogram.filters import CommandStart
-from aiogram.types import CallbackQuery, ChatMemberUpdated, Message
+from aiogram.types import CallbackQuery, ChatMemberUpdated, Message, InlineKeyboardMarkup, InlineKeyboardButton
 
 from config import INVITE_TTL
 import vault.db as db
@@ -35,7 +35,7 @@ async def strict_manage(callback: CallbackQuery) -> None:
     channels = await db.list_feature_channels("strict_entry")
     if callback.data.endswith("view"):
         lines = [f"<b>{c['section']}</b>: {c['title']} (<code>{c['chat_id']}</code>)" for c in channels]
-        body = "\n".join(lines) or "No channels configured."
+        body = "<blockquote>" + ("\n".join(lines) or "No channels configured.") + "</blockquote>"
         await callback.message.edit_text(
             owner_screen("Strict Entry channels", body),
             parse_mode="HTML", reply_markup=back("pv:se:home"),
@@ -98,12 +98,12 @@ async def render_user_screen(bot, user_id: int, chat_id: int, new: bool = False)
             await db.save_user_screen(user_id, chat_id, sent.message_id)
         return
     done, temporary = await live_done(bot, user_id, backups)
+    backups_complete = bool(backups) and all(done.get(c["chat_id"], False) for c in backups)
     if targets and not backups:
-        # No Backup channels: Target links and welcome are shown immediately.
+        await _grant_targets(bot, user_id, chat_id, backups)
+    elif backups_complete and not temporary:
         await _grant_targets(bot, user_id, chat_id, backups)
     context = await db.get_text("strict_context")
-    if temporary:
-        context += "\n\nVerification is temporarily unavailable. Press CHECK to try again."
     text = strict_user_screen(context, backups, targets, done)
     keyboard = strict_user_keyboard(backups, targets, done)
     previous = await db.get_user_screen(user_id)
@@ -111,12 +111,12 @@ async def render_user_screen(bot, user_id: int, chat_id: int, new: bool = False)
         with suppress(Exception):
             await bot.edit_message_text(
                 chat_id=previous["chat_id"], message_id=previous["message_id"],
-                text=text, reply_markup=keyboard, disable_web_page_preview=True,
+                text=text, reply_markup=keyboard, disable_web_page_preview=True, parse_mode="HTML",
             )
         return
     if previous:
         await safe_delete(bot, previous["chat_id"], previous["message_id"])
-    sent = await bot.send_message(chat_id, text, reply_markup=keyboard, disable_web_page_preview=True)
+    sent = await bot.send_message(chat_id, text, reply_markup=keyboard, disable_web_page_preview=True, parse_mode="HTML")
     await db.save_user_screen(user_id, chat_id, sent.message_id)
 
 
@@ -164,38 +164,52 @@ async def _grant_targets(bot, user_id: int, chat_id: int, backups: list[dict]) -
     if not await db.welcome_sent(user_id):
         await db.mark_welcome_sent(user_id)
         with suppress(Exception):
-            await bot.send_message(user_id, await db.get_text("strict_welcome"))
+            welcome = await db.get_text("strict_welcome")
+            await bot.send_message(user_id, f"<blockquote>{welcome}</blockquote>", parse_mode="HTML")
+
+
+async def _send_join_link(callback: CallbackQuery, bot, channel_id: int, label: str = "JOIN") -> None:
+    channel = await db.get_channel(channel_id)
+    configured = (
+        await db.is_feature_channel("strict_entry", channel_id, "backup")
+        or await db.is_feature_channel("strict_entry", channel_id, "target")
+    )
+    if not channel or not configured:
+        await answer(callback, "Channel is no longer configured.", True)
+        return
+    url = channel.get("public_link")
+    if not url:
+        try:
+            invite = await bot.create_chat_invite_link(
+                chat_id=channel_id, member_limit=1, expire_date=utcnow() + INVITE_TTL,
+                name=f"PV {callback.from_user.id}",
+            )
+            url = invite.invite_link
+        except Exception as exc:
+            log.warning("Could not create join link for %s: %s", channel_id, exc)
+            await answer(callback, "Join link is temporarily unavailable.", True)
+            return
+    await bot.send_message(
+        callback.from_user.id,
+        "<blockquote>Join the channel using the button below.</blockquote>",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text=label, url=url)]
+        ]),
+        parse_mode="HTML",
+    )
+    await answer(callback, "Join link sent")
+
+
+@user_router.callback_query(F.data.startswith("pv:se:backup:"))
+async def backup_link(callback: CallbackQuery, bot) -> None:
+    channel_id = int(callback.data.split(":")[3])
+    await _send_join_link(callback, bot, channel_id)
 
 
 @user_router.callback_query(F.data.startswith("pv:se:target:"))
 async def target_link(callback: CallbackQuery, bot) -> None:
-    chat_id = int(callback.data.split(":")[3])
-    target = await db.get_channel(chat_id)
-    if not target:
-        await answer(callback, "Target is no longer configured.", True)
-        return
-    url = target.get("public_link")
-    if not url:
-        invite = await db.get_user_invite(callback.from_user.id, chat_id)
-        if invite and invite["status"] == "active":
-            url = invite["invite_link"]
-        else:
-            await _grant_targets(bot, callback.from_user.id, callback.message.chat.id,
-                                 await db.list_feature_channels("strict_entry", "backup"))
-            invite = await db.get_user_invite(callback.from_user.id, chat_id)
-            url = invite["invite_link"] if invite else None
-    if not url:
-        await answer(callback, "Link is temporarily unavailable. Press CHECK to retry.", True)
-        return
-    from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
-
-    await bot.send_message(
-        callback.from_user.id, "Your Target link (valid for 10 minutes):",
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="OPEN TARGET", url=url)]
-        ]),
-    )
-    await answer(callback, "Link sent")
+    channel_id = int(callback.data.split(":")[3])
+    await _send_join_link(callback, bot, channel_id)
 
 
 @user_router.callback_query(F.data.startswith("pv:se:info:"))
