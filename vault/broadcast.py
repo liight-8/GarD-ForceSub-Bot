@@ -151,7 +151,7 @@ async def broadcast_status(callback: CallbackQuery) -> None:
             text="Cancel Active", callback_data=f"pv:bc:cancelop:{rows[-1]['operation_id']}"
         )])
     await callback.message.edit_text(
-        owner_screen("Broadcast status", "\n".join(lines) or "No active broadcast."),
+        owner_screen("Broadcast status", "<blockquote>" + ("\n".join(lines) or "No active broadcast.") + "</blockquote>"),
         parse_mode="HTML", reply_markup=markup,
     )
     await answer(callback)
@@ -173,7 +173,7 @@ async def broadcast_history(callback: CallbackQuery) -> None:
         for op in rows
     ]
     await callback.message.edit_text(
-        owner_screen("Broadcast history", "\n".join(lines) or "No broadcasts yet."),
+        owner_screen("Broadcast history", "<blockquote>" + ("\n".join(lines) or "No broadcasts yet.") + "</blockquote>"),
         parse_mode="HTML", reply_markup=broadcast_home_keyboard(),
     )
     await answer(callback)
