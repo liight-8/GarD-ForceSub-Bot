@@ -95,6 +95,7 @@ DEFAULT_TARGET_CONTEXT_TEXT = "Join the Target channel using the button below."
 TEXT_KEYS = {
     "alert_template": DEFAULT_ALERT_TEMPLATE,
     "join_button_label": DEFAULT_JOIN_BUTTON_LABEL,
+    "link_rotate_interval_hours": str(DEFAULT_INTERVAL_HOURS),
     "strict_context": DEFAULT_CONTEXT_TEXT,
     "strict_target_context": DEFAULT_TARGET_CONTEXT_TEXT,
     "strict_backup_link_mode": "direct",
