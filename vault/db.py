@@ -325,9 +325,9 @@ async def set_link_rotate_interval(hours: int) -> None:
         """
         UPDATE pv_link_mappings
         SET interval_hours = $1::integer,
-            next_run_at = NOW() + ($1::integer * INTERVAL '1 hour'),
+            next_run_at = CASE WHEN paused THEN next_run_at
+                               ELSE NOW() + ($1::integer * INTERVAL '1 hour') END,
             version = version + 1, updated_at = NOW()
-        WHERE paused = FALSE
         """,
         hours,
     )
