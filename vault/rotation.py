@@ -104,7 +104,7 @@ async def rotate_mapping(bot, mapping_id: int) -> str:
                         await db.abort_rotation(mapping_id, claimed["version"])
                         await notify_owner(
                             bot,
-                            f"<b>Rotation paused</b>\\n\\nMapping #{mapping_id}: old link revocation was rate-limited and retry failed. The old link remains recorded for a safe retry.",
+                            f"<b>Rotation paused</b>\n\nMapping #{mapping_id}: old link revocation was rate-limited and retry failed. The old link remains recorded for a safe retry.",
                             fingerprint=f"rotate|revoke_retry|{mapping_id}",
                         )
                         return "deferred"
@@ -112,7 +112,7 @@ async def rotate_mapping(bot, mapping_id: int) -> str:
                     await db.abort_rotation(mapping_id, claimed["version"])
                     await notify_owner(
                         bot,
-                        f"<b>Rotation paused</b>\\n\\nMapping #{mapping_id}: old link revocation retry failed ({type(retry_exc).__name__}). The old link remains recorded for a safe retry.",
+                        f"<b>Rotation paused</b>\n\nMapping #{mapping_id}: old link revocation retry failed ({type(retry_exc).__name__}). The old link remains recorded for a safe retry.",
                         fingerprint=f"rotate|revoke_retry|{mapping_id}",
                     )
                     return "deferred"
