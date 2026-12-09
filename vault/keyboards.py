@@ -115,18 +115,18 @@ def publish_mapping_choice_keyboard(mappings: list[dict], channels: dict[int, di
 
 def publish_action_keyboard(mapping_id: int) -> InlineKeyboardMarkup:
     return markup([
-        [button("New Post", f"pv:lr:postnew:{mapping_id}"),
-         button("Replace Existing", f"pv:lr:postreplace:{mapping_id}")],
+        [button("New Post", f"pv:lr:postnew:{mapping_id}")],
+        [button("Delete Post", f"pv:lr:postdelete:{mapping_id}")],
         [button("Cancel", "pv:lr:home")],
     ])
 
 
-def existing_posts_keyboard(posts: list[dict], mapping_id: int) -> InlineKeyboardMarkup:
+def delete_posts_keyboard(posts: list[dict], mapping_id: int) -> InlineKeyboardMarkup:
     rows = []
     for post in posts:
         rows.append([button(
-            f"Replace Post #{post['id']}",
-            f"pv:lr:replacepick:{post['id']}",
+            f"Delete Post #{post['id']}",
+            f"pv:lr:deletepick:{post['id']}",
         )])
     rows.append([button("Back", f"pv:lr:destmap:{mapping_id}")])
     return markup(rows)
