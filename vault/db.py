@@ -301,7 +301,7 @@ async def create_mapping(source_id: int, destination_id: int, interval_hours: in
     row = await fetchrow(
         """
         INSERT INTO pv_link_mappings(source_chat_id, destination_chat_id, interval_hours, next_run_at)
-        VALUES ($1,$2,$3,COALESCE($4, NOW() + ($3 * INTERVAL '1 hour')))
+        VALUES ($1,$2,$3,COALESCE($4, NOW() + ($3::integer * INTERVAL '1 hour')))
         ON CONFLICT (source_chat_id, destination_chat_id) DO NOTHING
         RETURNING *
         """,
