@@ -65,3 +65,24 @@ def test_broadcast_buttons_keep_the_shape_used_by_delivery():
     db = source("vault/db.py")
     assert "user_ids = list(recipients)" in db
     assert "len(list(recipients))" not in db
+
+
+def test_link_rotate_has_source_destination_view_and_remove_controls():
+    keys = source("vault/keyboards.py")
+    link = source("vault/link_rotate.py")
+    channels = source("vault/channel_setup.py")
+    assert 'button("Channels", "pv:lr:channels")' in keys
+    assert "link_rotate_channels_keyboard" in keys
+    assert "link_rotate_channel_list_keyboard" in keys
+    assert "pv:ch:remove:link_rotate:{section}:{channel['chat_id']}" in keys
+    assert 'F.data.in_({"pv:lr:channels:source", "pv:lr:channels:destination"})' in link
+    assert "db.remove_feature_channel(feature, chat_id, section)" in channels
+    assert "Existing published posts and invite links were preserved." in channels
+
+
+def test_destination_add_creates_mapping_and_independent_initial_links():
+    channels = source("vault/channel_setup.py")
+    db = source("vault/db.py")
+    assert 'await _ensure_source_link(source["chat_id"])' in channels
+    assert 'WHERE id = $1 AND current_active_invite_link IS NULL' in channels
+    assert "($3::integer * INTERVAL '1 hour')" in db
