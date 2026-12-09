@@ -200,3 +200,37 @@ def test_failed_button_edit_never_revokes_old_link(monkeypatch):
     assert not any(c[0] == "revoke" for c in bot.calls)
     assert state.get("aborted") is True
     assert "https://t.me/+NEW" == state["mapping"]["pending_new_link"]
+
+
+
+def test_mark_replacement_numbers_optional_fields_from_three(monkeypatch):
+    captured = {}
+
+    async def fake_execute(sql, *args):
+        captured["sql"] = sql
+        captured["args"] = args
+        return "UPDATE 1"
+
+    monkeypatch.setattr(db, "execute", fake_execute)
+    started = datetime.now(timezone.utc)
+    asyncio.run(db.mark_replacement(
+        "operation-1", "running", started_at=started, retry_count=2
+    ))
+
+    assert "status = $2" in captured["sql"]
+    assert "started_at = $3" in captured["sql"]
+    assert "retry_count = $4" in captured["sql"]
+    assert captured["args"] == ("operation-1", "running", started, 2)
+
+
+def test_alert_refresh_edits_visible_text_post_immediately(monkeypatch):
+    from vault import alert
+
+    bot = FakeBot()
+    post = base_post()
+    asyncio.run(alert._update_visible_alert(bot, post, "New Post Alert — 3:46 PM"))
+
+    assert len(bot.calls) == 1
+    assert bot.calls[0][0] == "edit_text"
+    assert bot.calls[0][1]["message_id"] == post["active_message_id"]
+    assert "New Post Alert — 3:46 PM" in bot.calls[0][1]["text"]
