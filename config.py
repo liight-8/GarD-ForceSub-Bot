@@ -96,7 +96,8 @@ DEFAULT_NO_CHANNEL_TEXT = "Nothing is configured yet. Please try again later."
 TEXT_KEYS = {
     "alert_template": DEFAULT_ALERT_TEMPLATE,
     "join_button_label": DEFAULT_JOIN_BUTTON_LABEL,
-    "strict_context": DEFAULT_CONTEXT_TEXT,\n    "strict_target_context": DEFAULT_TARGET_CONTEXT_TEXT,
+    "strict_context": DEFAULT_CONTEXT_TEXT,
+    "strict_target_context": DEFAULT_TARGET_CONTEXT_TEXT,
     "strict_welcome": DEFAULT_WELCOME_TEXT,
     "strict_no_channel": DEFAULT_NO_CHANNEL_TEXT,
     "approval_welcome": "Welcome {channel} — your request was approved.",
