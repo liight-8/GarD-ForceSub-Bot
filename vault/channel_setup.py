@@ -14,7 +14,7 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import ChatMemberUpdated, CallbackQuery, Message
 
 import vault.db as db
-from vault.common import answer, is_owner, notify_owner, safe_delete
+from vault.common import answer, is_owner, notify_owner, safe_delete, safe_message_edit
 from vault.keyboards import (
     channel_picker,
     confirm_keyboard,
@@ -327,7 +327,7 @@ async def channel_remove_ask(callback: CallbackQuery) -> None:
     section = parts[4] if feature == "link_rotate" and len(parts) == 6 else None
     chat_id = int(parts[-1])
     scope = f" / {section}" if section else ""
-    await callback.message.edit_text(
+    await safe_message_edit(callback.message,
         owner_screen("Remove channel?", f"<blockquote><code>{chat_id}</code> · {feature}{scope}</blockquote>\nRemove this channel from this feature only?"),
         parse_mode="HTML",
         reply_markup=remove_confirm_keyboard(feature, chat_id, section),
@@ -394,7 +394,7 @@ async def channel_offer_ask(callback: CallbackQuery) -> None:
         f"pv:ch:offer_confirm:{feature}:{section}:{chat_id}"
         if section else f"pv:ch:offer_confirm:{feature}:{chat_id}"
     )
-    await callback.message.edit_text(
+    await safe_message_edit(callback.message,
         owner_screen("Add to feature?", f"<blockquote>Channel <code>{chat_id}</code></blockquote>\nAdd to <b>{feature}</b>{section_line}?"),
         parse_mode="HTML",
         reply_markup=confirm_keyboard(confirm_data, "pv:ch:ignore"),
@@ -413,7 +413,7 @@ async def channel_offer_confirm(callback: CallbackQuery, bot) -> None:
     try:
         info, result = await check_channel(bot, chat_id, feature, section)
         if result["missing"]:
-            await callback.message.edit_text(
+            await safe_message_edit(callback.message,
                 owner_screen(
                     "Not added",
                     f"Missing permission(s): {', '.join(result['missing'])} in {info['title']} (<code>{chat_id}</code>).",
@@ -430,7 +430,7 @@ async def channel_offer_confirm(callback: CallbackQuery, bot) -> None:
             await _link_rotate_mapping_setup(chat_id, section)
         elif feature == "strict_entry":
             await _refresh_strict_entry_users(bot)
-        await callback.message.edit_text(
+        await safe_message_edit(callback.message,
             owner_screen("Added", f"The channel was added to <b>{feature}</b> / {section}."),
             parse_mode="HTML",
             reply_markup=feature_back(feature),
