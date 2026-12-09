@@ -98,9 +98,9 @@ async def process_due_approval(bot, request: dict) -> None:
         await db.set_approval_status(channel_id, user_id, "approved", attempts, None, None)
         channel = await db.get_channel(channel_id)
         template = await db.get_text("approval_welcome")
-        text = template.replace("{channel}", channel["title"] if channel else str(channel_id))
+        text = template.replace("{channel}", escape(channel["title"] if channel else str(channel_id)))
         try:
-            await bot.send_message(user_id, f"<blockquote>{text}</blockquote>", parse_mode="HTML")
+            await bot.send_message(user_id, f"<blockquote>{escape(text)}</blockquote>", parse_mode="HTML")
         except Exception as exc:
             # Approval remains successful; DM failure never reverses it.
             await notify_owner(
