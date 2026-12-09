@@ -439,7 +439,9 @@ async def bot_membership_changed(update: ChatMemberUpdated, bot) -> None:
                             info["chat_type"], admined, info["rights"])
 
     if not in_chat:
-        await db.remove_channel_everywhere(chat.id)
+        removed_features = await db.remove_channel_everywhere(chat.id)
+        if any(item.startswith("strict_entry:") for item in removed_features):
+            await _refresh_strict_entry_users(bot)
         from vault.rotation import neutralise_channel
 
         await neutralise_channel(bot, chat.id, source=True, full_removal=True)
@@ -455,6 +457,8 @@ async def bot_membership_changed(update: ChatMemberUpdated, bot) -> None:
             if missing_rights(feature, section, info["rights"]):
                 await db.remove_feature_channel(feature, chat.id, section)
                 affected.append((feature, section))
+        if any(feature == "strict_entry" for feature, _ in affected):
+            await _refresh_strict_entry_users(bot)
         reason = "Bot lost admin rights." + (f" Disabled: {', '.join(f'{f}/{s}' for f, s in affected)}." if affected else "")
         markup = feature_add_offer(affected[0][0], chat.id, affected[0][1]) if affected else None
     else:
