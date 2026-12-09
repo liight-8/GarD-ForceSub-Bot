@@ -28,6 +28,9 @@ from vault.keyboards import (
     link_rotate_channel_list_keyboard,
     mapping_keyboard,
     mappings_keyboard,
+    global_interval_keyboard,
+    new_post_select_keyboard,
+    publish_mapping_choice_keyboard,
     retire_list_keyboard,
 )
 from vault.replacement import send_copy
@@ -239,6 +242,31 @@ async def rotate_confirm(callback: CallbackQuery, bot) -> None:
     await show_mapping(callback)
 
 
+@router.callback_query(F.data == "pv:lr:interval")
+async def show_global_interval(callback: CallbackQuery) -> None:
+    raw = await db.get_text("link_rotate_interval_hours")
+    try:
+        current = int(raw)
+    except (TypeError, ValueError):
+        current = 12
+    await callback.message.edit_text(
+        owner_screen("Rotation Interval", f"One interval applies to every Source → Destination route.\\n\\nCurrent interval: <b>{current} hours</b>"),
+        reply_markup=global_interval_keyboard(current), parse_mode="HTML",
+    )
+    await answer(callback)
+
+
+@router.callback_query(F.data.startswith("pv:lr:global_int:"))
+async def set_global_interval(callback: CallbackQuery) -> None:
+    hours = int(callback.data.rsplit(":", 1)[1])
+    if hours not in INTERVAL_HOURS:
+        await answer(callback)
+        return
+    await db.set_link_rotate_interval(hours)
+    await answer(callback, f"Shared interval set to {hours} hours", True)
+    await show_global_interval(callback)
+
+
 @router.callback_query(F.data == "pv:lr:alert")
 async def alert_menu(callback: CallbackQuery) -> None:
     template = await db.get_text("alert_template")
@@ -263,38 +291,50 @@ async def new_post_start(callback: CallbackQuery, state: FSMContext) -> None:
         await answer(callback, "Add a Source and Destination first, with an active invite link.", True)
         return
     await state.clear()
-    await state.set_state(PublishFlow.content)
-    await state.update_data(mapping_id=mappings[0]["id"])
+    await state.update_data(available_mapping_ids=[m["id"] for m in mappings])
     await callback.message.edit_text(
-        owner_screen("New Post", new_post_instructions(), "Send one item now."),
-        reply_markup=confirm_keyboard("pv:lr:pickdest", "pv:lr:home"),
-        parse_mode="HTML",
+        owner_screen("New Post", "Press Select to choose the Destination channel where this post will be published."),
+        reply_markup=new_post_select_keyboard(), parse_mode="HTML",
     )
     await answer(callback)
 
 
-@router.callback_query(F.data == "pv:lr:pickdest")
-async def pick_destination(callback: CallbackQuery, state: FSMContext) -> None:
+@router.callback_query(F.data == "pv:lr:selectdest")
+async def select_publish_destination(callback: CallbackQuery, state: FSMContext) -> None:
     data = await state.get_data()
-    mapping = await db.get_mapping(data["mapping_id"])
-    destinations = await db.list_channels([mapping["destination_chat_id"]])
+    allowed = set(data.get("available_mapping_ids") or [])
+    mappings = [m for m in await db.list_mappings() if m["id"] in allowed]
+    channel_ids = {m["source_chat_id"] for m in mappings} | {m["destination_chat_id"] for m in mappings}
+    channels = {c["chat_id"]: c for c in await db.list_channels(channel_ids)}
+    if not mappings:
+        await answer(callback, "No active routes available. Add or start a route first.", True)
+        return
     await callback.message.edit_text(
-        owner_screen("Choose destination", "Select where the post should be published."),
-        reply_markup=destination_choice_keyboard(destinations, mapping["id"]), parse_mode="HTML",
+        owner_screen("Select Destination", "Choose one Destination channel. The matching Source route will supply its active invite link."),
+        reply_markup=publish_mapping_choice_keyboard(mappings, channels), parse_mode="HTML",
     )
     await answer(callback)
 
 
-@router.callback_query(F.data.startswith("pv:lr:dest:"))
-async def choose_destination(callback: CallbackQuery, state: FSMContext) -> None:
-    _, _, _, mapping_id, destination_id = callback.data.split(":")
-    await state.update_data(mapping_id=int(mapping_id), destination_id=int(destination_id))
-    await answer(callback, "Destination selected")
+@router.callback_query(F.data.startswith("pv:lr:destmap:"))
+async def choose_publish_mapping(callback: CallbackQuery, state: FSMContext) -> None:
+    mapping_id = int(callback.data.rsplit(":", 1)[1])
+    mapping = await db.get_mapping(mapping_id)
+    if not mapping or mapping.get("paused") or not mapping.get("current_active_invite_link"):
+        await answer(callback, "This route is no longer active. Open New Post again.", True)
+        return
+    if not await db.is_feature_channel("link_rotate", mapping["source_chat_id"], "source") or not await db.is_feature_channel("link_rotate", mapping["destination_chat_id"], "destination"):
+        await answer(callback, "The Source or Destination was removed. Re-add it first.", True)
+        return
+    await state.set_state(PublishFlow.content)
+    await state.update_data(mapping_id=mapping_id, destination_id=mapping["destination_chat_id"])
+    destination = await db.get_channel(mapping["destination_chat_id"])
     await callback.message.edit_text(
-        owner_screen("New Post", new_post_instructions(), "Send one item now."),
+        owner_screen("New Post", f"Destination: <b>{escape(str((destination or {}).get('title') or mapping['destination_chat_id']))}</b>\\n\\nSend one text, photo, video or document with an optional caption."),
         parse_mode="HTML",
         reply_markup=back("pv:lr:home"),
     )
+    await answer(callback, "Destination selected")
 
 
 @router.message(StateFilter(PublishFlow.content), F.text | F.photo | F.video | F.document)
