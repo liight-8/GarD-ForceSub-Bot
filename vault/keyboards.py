@@ -33,7 +33,7 @@ def owner_main_keyboard() -> InlineKeyboardMarkup:
 def link_rotate_home_keyboard() -> InlineKeyboardMarkup:
     return markup([
         [button("Mappings", "pv:lr:mappings"), button("Channels", "pv:lr:channels")],
-        [button("New Post", "pv:lr:newpost")],
+        [button("Post", "pv:lr:newpost")],
         [button("Interval", "pv:lr:interval"), button("Alert Text", "pv:lr:alert")],
         [button("Back", "pv:home")],
     ])
@@ -81,10 +81,14 @@ def mapping_keyboard(m: dict) -> InlineKeyboardMarkup:
 
 
 def global_interval_keyboard(current: int) -> InlineKeyboardMarkup:
+    labels = {2: "2h", 4: "4h", 6: "6h", 8: "8h", 10: "10h", 12: "12h", 24: "24h"}
+    values = [2, 4, 6, 8, 10, 12, 24]
     rows = []
-    for hours, label in _INTERVAL_ROWS:
-        mark = " ✓" if hours == current else ""
-        rows.append([button(label + mark, f"pv:lr:global_int:{hours}")])
+    for index in range(0, len(values), 4):
+        rows.append([
+            button(labels[hours] + (" ✓" if hours == current else ""), f"pv:lr:global_int:{hours}")
+            for hours in values[index:index + 4]
+        ])
     rows.append([button("Back", "pv:lr:home")])
     return markup(rows)
 
@@ -105,6 +109,25 @@ def publish_mapping_choice_keyboard(mappings: list[dict], channels: dict[int, di
         source_name = (source.get("title") or str(item["source_chat_id"]))[:18]
         rows.append([button(f"{dest_name} ← {source_name}", f"pv:lr:destmap:{item['id']}")])
     rows.append([button("Cancel", "pv:lr:home")])
+    return markup(rows)
+
+
+def publish_action_keyboard(mapping_id: int) -> InlineKeyboardMarkup:
+    return markup([
+        [button("New Post", f"pv:lr:postnew:{mapping_id}"),
+         button("Replace Existing", f"pv:lr:postreplace:{mapping_id}")],
+        [button("Cancel", "pv:lr:home")],
+    ])
+
+
+def existing_posts_keyboard(posts: list[dict], mapping_id: int) -> InlineKeyboardMarkup:
+    rows = []
+    for post in posts:
+        rows.append([button(
+            f"Replace Post #{post['id']}",
+            f"pv:lr:replacepick:{post['id']}",
+        )])
+    rows.append([button("Back", f"pv:lr:destmap:{mapping_id}")])
     return markup(rows)
 
 
