@@ -259,14 +259,23 @@ def strict_backup_link_mode_keyboard(mode: str) -> InlineKeyboardMarkup:
     ])
 
 
-def strict_user_keyboard(backups: list[dict], targets: list[dict], done: dict[int, bool], backup_link_mode: str = "direct") -> InlineKeyboardMarkup:
+def strict_user_keyboard(
+    backups: list[dict],
+    targets: list[dict],
+    done: dict[int, bool],
+    backup_link_mode: str = "direct",
+    backup_request_links: dict[int, str] | None = None,
+) -> InlineKeyboardMarkup:
     rows = []
+    backup_request_links = backup_request_links or {}
     multiple_backups = len(backups) > 1
     for channel in backups:
         chat_id = channel["chat_id"]
         if done.get(chat_id):
             if multiple_backups:
                 rows.append([button("✦", "pv:se:tick")])
+        elif backup_link_mode == "request" and backup_request_links.get(chat_id):
+            rows.append([url_button("JOIN", backup_request_links[chat_id])])
         elif channel.get("public_link") and backup_link_mode != "request":
             rows.append([url_button("JOIN", channel["public_link"])])
         else:
