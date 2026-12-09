@@ -101,6 +101,20 @@ def test_replacement_operations_and_recovery():
     assert "superseded" in repl
 
 
+def test_link_rotate_manual_reupload_controls_and_owner_flow():
+    keys = source("vault/keyboards.py")
+    link_rotate = source("vault/link_rotate.py")
+    replacement = source("vault/replacement.py")
+    assert '[button("Select Channel", "pv:lr:newpost"), button("Re-upload", "pv:lr:reupload")]' in keys
+    assert 'button("Select Channel", "pv:lr:selectdest")' in keys
+    assert 'F.data == "pv:lr:reupload"' in link_rotate
+    assert 'F.data.startswith("pv:lr:reupload:channel:")' in link_rotate
+    assert 'F.data.startswith("pv:lr:reupload:post:")' in link_rotate
+    assert 'F.data.startswith("pv:lr:reupload:confirm:")' in link_rotate
+    assert 'start_replacement(bot, post_id, "MANUAL_REUPLOAD")' in link_rotate
+    assert "status = 'active'" in replacement
+
+
 def test_strict_entry_request_approval_stats_broadcast():
     strict = source("vault/strict_entry.py")
     ra = source("vault/request_approval.py")
