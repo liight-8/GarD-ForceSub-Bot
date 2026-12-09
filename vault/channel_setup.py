@@ -266,9 +266,9 @@ async def _link_rotate_mapping_setup(channel_id: int, section: str) -> None:
     elif section == "destination":
         sources = await db.list_feature_channels("link_rotate", "source")
         try:
-            interval = int(await db.get_text("link_rotate_interval_hours") or 12)
+            interval = int(await db.get_text("link_rotate_interval_seconds") or 43200)
         except (TypeError, ValueError):
-            interval = 12
+            interval = 43200
         for source in sources:
             await db.create_mapping(source["chat_id"], channel_id, interval)
             await _ensure_source_link(source["chat_id"])
