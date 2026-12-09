@@ -493,6 +493,30 @@ async def create_post(
     )
 
 
+async def replace_post_content(
+    post_id: int, expected_version: int, message_id: int, content: dict,
+    media_type: str, owner_caption: str, entities: list, alert_block: str,
+    alert_uploaded_at, published_at,
+) -> bool:
+    """Atomically point a tracked post at its newly published replacement."""
+    import json
+
+    result = await execute(
+        """
+        UPDATE pv_link_posts
+        SET active_message_id = $3, content = $4::jsonb, media_type = $5,
+            owner_caption = $6, entities = $7::jsonb, alert_block = $8,
+            alert_uploaded_at = $9, published_at = $10,
+            next_refresh_at = $10 + (47 * INTERVAL '1 hour'),
+            status = 'active', version = version + 1, updated_at = NOW()
+        WHERE id = $1 AND version = $2 AND status IN ('active', 'legacy')
+        """,
+        post_id, expected_version, message_id, json.dumps(content), media_type,
+        owner_caption, json.dumps(entities), alert_block, alert_uploaded_at, published_at,
+    )
+    return "UPDATE 1" in result
+
+
 async def get_post(post_id: int) -> dict | None:
     return await fetchrow("SELECT * FROM pv_link_posts WHERE id = $1", post_id)
 
