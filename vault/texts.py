@@ -26,12 +26,16 @@ def mapping_title(m) -> str:
     return f"Mapping #{m['id']}"
 
 
-def mapping_details(m) -> str:
-    state = "Paused" if m["paused"] else f"Next: every {m['interval_hours']} hours"
+def mapping_details(m, source_title: str | None = None, destination_title: str | None = None) -> str:
+    state = "Paused" if m["paused"] else f"Active · every {m['interval_hours']} hours"
+    source = escape(source_title or str(m["source_chat_id"]))
+    destination = escape(destination_title or str(m["destination_chat_id"]))
     return (
-        f"Source: <code>{m['source_chat_id']}</code>\n"
-        f"Destination: <code>{m['destination_chat_id']}</code>\n"
+        "<blockquote>"
+        f"Source: {source} (<code>{m['source_chat_id']}</code>)\n"
+        f"Destination: {destination} (<code>{m['destination_chat_id']}</code>)\n"
         f"Status: {state}"
+        "</blockquote>"
     )
 
 
@@ -81,20 +85,12 @@ def retire_confirm(old_message_id: int) -> str:
 
 
 def strict_user_screen(context: str, backups: list[dict], targets: list[dict], done: dict[int, bool]) -> str:
-    lines = [context]
-    if backups:
-        lines.append("\nBackup channels:")
-        lines.extend(
-            f"• {_channel_name(c)} — {'✓ Done' if done.get(c['chat_id']) else 'Not joined'}"
-            for c in backups
-        )
-        lines.append("\nPress CHECK to verify again.")
-    else:
-        lines.append("\nNo Backup channels are configured.")
-    if targets and all(done.get(c["chat_id"], True) for c in backups):
-        lines.append("\nTarget channels:")
-        lines.extend(f"• {_channel_name(c)}" for c in targets)
-    return "\n".join(lines)
+    lines = [context.strip()] if context and context.strip() else []
+    complete = bool(backups) and all(done.get(c["chat_id"], False) for c in backups)
+    if complete:
+        lines.append("Access Unlocked ✦")
+    content = escape("\\n\\n".join(lines))
+    return f"<blockquote>{content}</blockquote>" if content else "<blockquote>Continue below.</blockquote>"
 
 
 def _channel_name(channel: dict) -> str:
