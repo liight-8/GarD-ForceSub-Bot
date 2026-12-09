@@ -113,3 +113,34 @@ def test_manual_link_rotate_posts_create_alert_and_keep_full_telegram_entities()
     assert "caption_entities=entities or None" in replacement
     assert "caption_entities=entities or None" in alert
     assert "parse_mode=None" in replacement and "parse_mode=None" in alert
+
+
+
+def test_strict_entry_user_flow_has_join_buttons_and_no_check_or_channel_headings():
+    keys = source("vault/keyboards.py")
+    texts = source("vault/texts.py")
+    strict = source("vault/strict_entry.py")
+    assert 'button("JOIN", f"pv:se:backup:{chat_id}")' in keys
+    assert 'button("✦", "pv:se:tick")' in keys
+    assert 'button("JOIN", f"pv:se:target:{channel[\'chat_id\']}")' in keys
+    assert '"Access Unlocked ✦"' in texts
+    assert '"No Backup channels are configured."' not in texts
+    assert '"Target channels:"' not in texts
+    assert 'button("CHECK", "pv:se:check")' not in keys
+    assert '"OPEN TARGET"' not in strict
+    assert '"Your Target link' not in strict
+
+
+def test_removed_link_rotate_channels_are_hidden_from_active_tracks():
+    link = source("vault/link_rotate.py")
+    channels = source("vault/channel_setup.py")
+    assert 'db.is_feature_channel("link_rotate", m["source_chat_id"], "source")' in link
+    assert 'db.is_feature_channel("link_rotate", m["destination_chat_id"], "destination")' in link
+    assert 'await db.set_mapping_paused(mapping["id"], True)' in channels
+
+
+def test_user_welcome_messages_use_telegram_blockquotes():
+    strict = source("vault/strict_entry.py")
+    approval = source("vault/request_approval.py")
+    assert 'f"<blockquote>{welcome}</blockquote>"' in strict
+    assert 'f"<blockquote>{text}</blockquote>"' in approval
