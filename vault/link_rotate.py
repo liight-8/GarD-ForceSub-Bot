@@ -90,7 +90,7 @@ async def show_mappings(callback: CallbackQuery) -> None:
         )
     body = "\n".join(lines) or "No active mappings. Add a Source and a Destination first."
     await callback.message.edit_text(
-        owner_screen("Mappings", body, "Each mapping keeps its own link, interval and schedule."),
+        owner_screen("Mappings", body, "Each route keeps its own invite link; one shared interval controls all routes."),
         reply_markup=mappings_keyboard(mappings), parse_mode="HTML",
     )
     await answer(callback)
@@ -199,9 +199,9 @@ async def change_interval(callback: CallbackQuery) -> None:
     if hours not in INTERVAL_HOURS:
         await answer(callback)
         return
-    await db.set_mapping_interval(int(mapping_id), hours)
-    await answer(callback, f"Interval set to {hours} hours", True)
-    await show_mapping(callback)
+    await db.set_link_rotate_interval(hours)
+    await answer(callback, f"Shared interval set to {hours} hours", True)
+    await show_global_interval(callback)
 
 
 @router.callback_query(F.data.startswith("pv:lr:pause:"))
