@@ -64,7 +64,7 @@ def test_alert_quote_entity_uses_utf16_offsets_and_keeps_original_entities():
     assert entities[0] == original[0]
     assert entities[1] == {
         "type": "blockquote",
-        "offset": len(("Hi 😀" + "\\n\\n").encode("utf-16-le")) // 2,
+        "offset": len(("Hi 😀" + chr(10) + chr(10)).encode("utf-16-le")) // 2,
         "length": len("✦ Alert 🔔".encode("utf-16-le")) // 2,
     }
 
