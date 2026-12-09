@@ -295,7 +295,7 @@ async def new_post_start(callback: CallbackQuery, state: FSMContext) -> None:
     await state.clear()
     await state.update_data(available_mapping_ids=[m["id"] for m in mappings])
     await callback.message.edit_text(
-        owner_screen("New Post", "Press Select to choose the Destination channel where this post will be published."),
+        owner_screen("Post", "Press Select to choose the Destination channel where this post will be published."),
         reply_markup=new_post_select_keyboard(), parse_mode="HTML",
     )
     await answer(callback)
