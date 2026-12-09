@@ -85,12 +85,15 @@ def retire_confirm(old_message_id: int) -> str:
 
 
 def strict_user_screen(context: str, backups: list[dict], targets: list[dict], done: dict[int, bool]) -> str:
+    # With Target-only configuration, show no Backup instructions at all.
+    if not backups:
+        return "\\u2063"
     lines = [context.strip()] if context and context.strip() else []
-    complete = bool(backups) and all(done.get(c["chat_id"], False) for c in backups)
+    complete = all(done.get(c["chat_id"], False) for c in backups)
     if complete:
         lines.append("Access Unlocked ✦")
-    content = escape("\n\n".join(lines))
-    return f"<blockquote>{content}</blockquote>" if content else "<blockquote>Continue below.</blockquote>"
+    content = escape("\\n\\n".join(lines))
+    return f"<blockquote>{content}</blockquote>" if content else "<blockquote>Join every Backup channel to continue.</blockquote>"
 
 
 def _channel_name(channel: dict) -> str:
