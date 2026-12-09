@@ -168,3 +168,33 @@ def test_owner_status_and_identity_details_are_quoted_across_features():
     assert "<blockquote>" in broadcast
     assert "<blockquote>" in approval
     assert "<blockquote>" in strict
+
+
+
+def test_target_only_strict_entry_hides_backup_instructions():
+    texts = source("vault/texts.py")
+    config = source("config.py")
+    keys = source("vault/keyboards.py")
+    assert "if not backups:" in texts
+    assert 'return "\\\\u2063"' in texts or 'return "\\u2063"' in texts
+    assert "Join every Backup channel to unlock the Target channels." in config
+    assert '"strict_context": "Backup Instructions"' in keys
+
+
+def test_strict_entry_join_callback_updates_the_existing_message():
+    strict = source("vault/strict_entry.py")
+    start = strict.index("async def _send_join_link")
+    end = strict.index('@user_router.callback_query(F.data.startswith("pv:se:backup:"))')
+    helper = strict[start:end]
+    assert "callback.message.edit_reply_markup(" in helper
+    assert 'InlineKeyboardButton(text="JOIN", url=url)' in helper
+    assert "await bot.send_message(" not in helper
+    assert "Join link sent" not in helper
+
+
+def test_strict_entry_uses_editable_backup_instructions_and_has_escape_import():
+    strict = source("vault/strict_entry.py")
+    owner = source("vault/owner.py")
+    assert "from html import escape" in strict
+    assert '"strict_context"' in owner
+    assert "Backup Instructions" in source("vault/keyboards.py")
