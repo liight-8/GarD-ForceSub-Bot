@@ -90,11 +90,17 @@ async def render_user_screen(bot, user_id: int, chat_id: int, new: bool = False)
     targets = await db.list_feature_channels("strict_entry", "target")
     if not backups and not targets:
         text = await db.get_text("strict_no_channel")
+        previous = await db.get_user_screen(user_id)
+        quoted = f"<blockquote>{escape(text)}</blockquote>"
+        if previous and not new:
+            with suppress(Exception):
+                await bot.edit_message_text(
+                    chat_id=previous["chat_id"], message_id=previous["message_id"],
+                    text=quoted, reply_markup=None, parse_mode="HTML",
+                )
+            return
         if new:
-            sent = await bot.send_message(chat_id, f"<blockquote>{escape(text)}</blockquote>", parse_mode="HTML")
-        else:
-            sent = None
-        if sent:
+            sent = await bot.send_message(chat_id, quoted, parse_mode="HTML")
             await db.save_user_screen(user_id, chat_id, sent.message_id)
         return
     done, temporary = await live_done(bot, user_id, backups)
@@ -118,6 +124,21 @@ async def render_user_screen(bot, user_id: int, chat_id: int, new: bool = False)
         await safe_delete(bot, previous["chat_id"], previous["message_id"])
     sent = await bot.send_message(chat_id, text, reply_markup=keyboard, disable_web_page_preview=True, parse_mode="HTML")
     await db.save_user_screen(user_id, chat_id, sent.message_id)
+
+
+
+
+
+async def refresh_existing_user_screens(bot) -> None:
+    """Re-render saved Strict Entry screens after Backup/Target configuration changes."""
+    screens = await db.fetch(
+        "SELECT user_id, chat_id FROM pv_user_screens WHERE kind = 'strict_entry' ORDER BY user_id"
+    )
+    for screen in screens:
+        with suppress(Exception):
+            await render_user_screen(
+                bot, int(screen["user_id"]), int(screen["chat_id"]), new=False
+            )
 
 
 @user_router.callback_query(F.data == "pv:se:check")
