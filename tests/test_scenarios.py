@@ -206,7 +206,7 @@ def test_failed_button_edit_never_revokes_old_link(monkeypatch):
 def test_manual_reupload_uses_the_same_safe_replacement_pipeline(monkeypatch):
     state = install_db(monkeypatch, base_post(), base_mapping())
     bot = FakeBot()
-    result = asyncio.run(replacement.start_replacement(bot, 5, "MANUAL_REUPLOAD"))
+    result = asyncio.run(replacement.start_replacement(bot, 5, "SAFETY_REFRESH"))
 
     assert result == "done"
     assert [call[0] for call in bot.calls] == ["send", "delete"]
