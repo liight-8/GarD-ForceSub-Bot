@@ -96,7 +96,6 @@ def strict_user_screen(context: str, target_context: str, backups: list[dict], t
     elif backups_complete:
         selected = target_context or DEFAULT_TARGET_CONTEXT_TEXT
         lines = [selected.strip()] if selected.strip() else []
-        lines.append("Access Unlocked ✦")
     else:
         selected = context or DEFAULT_CONTEXT_TEXT
         lines = [selected.strip()] if selected.strip() else []
