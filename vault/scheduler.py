@@ -97,13 +97,13 @@ async def _run_alert_job(bot, job: dict) -> None:
                 return
 
     # A new source upload may have arrived while the reposts were running.
-    # Keep this mapping's batch pending until ten minutes after that upload.
+    # Keep this mapping's batch pending until one minute after that upload.
     latest = await db.get_alert_job(job["id"])
     if latest and latest.get("latest_event_at") and job.get("latest_event_at") and latest["latest_event_at"] > job["latest_event_at"]:
         await db.execute(
             """
             UPDATE pv_alert_jobs SET status = 'pending',
-                due_at = latest_event_at + INTERVAL '10 minutes',
+                due_at = latest_event_at + INTERVAL '1 minute',
                 version = version + 1, updated_at = NOW()
             WHERE id = $1
             """,
