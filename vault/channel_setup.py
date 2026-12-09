@@ -180,7 +180,7 @@ async def channel_shared(message: Message, state: FSMContext, bot) -> None:
 
 
 @router.callback_query(F.data == "pv:ch:confirm", StateFilter(ChannelFlow.waiting_for_confirm))
-async def channel_confirm(callback: CallbackQuery, state: FSMContext) -> None:
+async def channel_confirm(callback: CallbackQuery, state: FSMContext, bot) -> None:
     data = await state.get_data()
     info = data.get("pending")
     feature = data.get("feature", "link_rotate")
@@ -196,6 +196,8 @@ async def channel_confirm(callback: CallbackQuery, state: FSMContext) -> None:
     added = await db.add_feature_channel(feature, info["chat_id"], section)
     if feature == "link_rotate":
         await _link_rotate_mapping_setup(info["chat_id"], section)
+    elif feature == "strict_entry":
+        await _refresh_strict_entry_users(bot)
     await state.clear()
     with suppress(Exception):
         await callback.message.delete()
@@ -222,6 +224,12 @@ async def channel_cancel(callback: CallbackQuery, state: FSMContext, bot) -> Non
         reply_markup=feature_back(feature),
     )
     await answer(callback)
+
+
+async def _refresh_strict_entry_users(bot) -> None:
+    from vault.strict_entry import refresh_existing_user_screens
+
+    await refresh_existing_user_screens(bot)
 
 
 async def _link_rotate_mapping_setup(channel_id: int, section: str) -> None:
@@ -307,6 +315,8 @@ async def channel_remove_confirm(callback: CallbackQuery, bot) -> None:
     removed_channel = await db.get_channel(chat_id)
     await db.remove_feature_channel(feature, chat_id, section)
     channel_label = (removed_channel or {}).get("title") or str(chat_id)
+    if feature == "strict_entry":
+        await _refresh_strict_entry_users(bot)
     if feature == "link_rotate":
         # Preserve published posts and existing invite links. Pause every
         # affected route so it cannot rotate or publish against a detached
@@ -389,6 +399,8 @@ async def channel_offer_confirm(callback: CallbackQuery, bot) -> None:
         await db.add_feature_channel(feature, chat_id, section)
         if feature == "link_rotate":
             await _link_rotate_mapping_setup(chat_id, section)
+        elif feature == "strict_entry":
+            await _refresh_strict_entry_users(bot)
         await callback.message.edit_text(
             owner_screen("Added", f"The channel was added to <b>{feature}</b> / {section}."),
             parse_mode="HTML",
