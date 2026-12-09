@@ -788,17 +788,22 @@ async def _finish_replace_existing(bot, state: FSMContext, data: dict) -> bool:
         if not latest or latest["version"] != post["version"] or latest["status"] not in ("active", "legacy"):
             return False
         label = await db.get_text("join_button_label") or DEFAULT_JOIN_BUTTON_LABEL
-        caption = compose_caption(data["caption"], data["alert_block"])
+        # The alert timestamp belongs to the latest Source-channel upload.
+        # Replacing/re-uploading the Destination copy must never reset it to
+        # the time this replacement was sent.
+        source_alert_block = latest.get("alert_block")
+        source_uploaded_at = latest.get("alert_uploaded_at")
+        caption = compose_caption(data["caption"], source_alert_block)
         sent = await send_copy(
             bot, latest["destination_chat_id"], data["content"], caption,
             mapping["current_active_invite_link"], label, data.get("entities") or [],
-            data.get("caption") or "", data.get("alert_block"),
+            data.get("caption") or "", source_alert_block,
         )
         try:
             committed = await db.replace_post_content(
                 latest["id"], latest["version"], sent.message_id, data["content"],
-                data["content"]["type"], data["caption"], data.get("entities") or [],
-                data["alert_block"], data.get("alert_event_at") or as_utc(sent.date),
+                data["content"]["type"], data.get("entities") or [],
+                source_alert_block, source_uploaded_at,
                 as_utc(sent.date),
             )
         except Exception as exc:
