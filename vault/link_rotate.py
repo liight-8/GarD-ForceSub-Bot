@@ -33,7 +33,7 @@ from vault.keyboards import (
     new_post_select_keyboard,
     publish_mapping_choice_keyboard,
     publish_action_keyboard,
-    existing_posts_keyboard,
+    delete_posts_keyboard,
     retire_list_keyboard,
 )
 from vault.replacement import send_copy
@@ -351,36 +351,75 @@ async def start_new_post_content(callback: CallbackQuery, state: FSMContext) -> 
     await answer(callback)
 
 
-@router.callback_query(F.data.startswith("pv:lr:postreplace:"))
-async def choose_existing_post(callback: CallbackQuery, state: FSMContext) -> None:
+@router.callback_query(F.data.startswith("pv:lr:postdelete:"))
+async def choose_post_to_delete(callback: CallbackQuery) -> None:
     mapping_id = int(callback.data.rsplit(":", 1)[1])
+    mapping = await db.get_mapping(mapping_id)
+    if not mapping:
+        await answer(callback, "This route no longer exists.", True)
+        return
     posts = await db.list_posts(mapping_id, ("active", "legacy"))
     if not posts:
-        await answer(callback, "There are no existing posts in this Destination yet.", True)
+        await answer(callback, "There are no released posts in this Destination.", True)
         return
-    await state.update_data(mapping_id=mapping_id, destination_id=(await db.get_mapping(mapping_id))["destination_chat_id"])
     await callback.message.edit_text(
-        owner_screen("Replace Existing", "Choose the post you want to replace. The old post stays live until the new one is published successfully."),
-        parse_mode="HTML", reply_markup=existing_posts_keyboard(posts, mapping_id),
+        owner_screen(
+            "Delete Post",
+            "Choose the released post to delete. This removes only that Destination post and its Link Rotate tracking data. Source/Destination channels, mappings, interval and active invite link will remain.",
+        ),
+        parse_mode="HTML",
+        reply_markup=delete_posts_keyboard(posts, mapping_id),
     )
     await answer(callback)
 
 
-@router.callback_query(F.data.startswith("pv:lr:replacepick:"))
-async def pick_existing_post(callback: CallbackQuery, state: FSMContext) -> None:
+@router.callback_query(F.data.startswith("pv:lr:deletepick:"))
+async def ask_delete_post(callback: CallbackQuery) -> None:
     post_id = int(callback.data.rsplit(":", 1)[1])
     post = await db.get_post(post_id)
-    data = await state.get_data()
-    if not post or post["mapping_id"] != data.get("mapping_id") or post["status"] not in ("active", "legacy"):
-        await answer(callback, "That post is no longer available. Open Post again.", True)
+    if not post or post["status"] not in ("active", "legacy"):
+        await answer(callback, "This post is no longer available.", True)
         return
-    await state.update_data(replace_post_id=post_id, destination_id=post["destination_chat_id"])
-    await state.set_state(PublishFlow.content)
     await callback.message.edit_text(
-        owner_screen("Replace Post", f"Selected Post #{post_id}. Send the new text, photo, video or document with an optional caption. The existing post will remain live until the replacement is ready."),
-        parse_mode="HTML", reply_markup=back("pv:lr:home"),
+        owner_screen(
+            "Confirm Delete",
+            f"Delete released Post #{post_id} from its Destination channel? The Telegram message and this post's server tracking/replacement records will be permanently deleted. Channel mappings, interval and active invite link will not be changed.",
+        ),
+        parse_mode="HTML",
+        reply_markup=confirm_keyboard(
+            f"pv:lr:deleteconfirm:{post['mapping_id']}:{post_id}",
+            f"pv:lr:postdelete:{post['mapping_id']}",
+        ),
     )
-    await answer(callback, "Post selected")
+    await answer(callback)
+
+
+@router.callback_query(F.data.startswith("pv:lr:deleteconfirm:"))
+async def confirm_delete_post(callback: CallbackQuery, bot) -> None:
+    _, _, _, mapping_raw, post_raw = callback.data.split(":")
+    mapping_id, post_id = int(mapping_raw), int(post_raw)
+    post = await db.get_post(post_id)
+    if not post or post["mapping_id"] != mapping_id or post["status"] not in ("active", "legacy"):
+        await answer(callback, "This post is already deleted or no longer available.", True)
+        return
+    # Telegram deletion must succeed before the server record is removed.
+    deleted = await safe_delete(bot, post["destination_chat_id"], post["active_message_id"])
+    if not deleted:
+        await answer(callback, "Telegram could not delete this post. Server data was kept safely.", True)
+        return
+    removed = await db.delete_post_record(post_id, mapping_id)
+    if not removed:
+        await answer(callback, "Telegram post deleted, but its tracking row was already changed. Please reopen Post to refresh.", True)
+        return
+    await answer(callback, "Post and its Link Rotate data deleted.")
+    await callback.message.edit_text(
+        owner_screen(
+            "Deleted",
+            f"Post #{post_id} and its released-post tracking data were deleted. Your channels, mappings, interval and active invite link remain unchanged. You can publish a fresh post now.",
+        ),
+        parse_mode="HTML",
+        reply_markup=link_rotate_home_keyboard(),
+    )
 
 
 @router.message(StateFilter(PublishFlow.content), F.text | F.photo | F.video | F.document)
