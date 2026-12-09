@@ -144,3 +144,13 @@ def test_user_welcome_messages_use_telegram_blockquotes():
     approval = source("vault/request_approval.py")
     assert 'f"<blockquote>{welcome}</blockquote>"' in strict
     assert 'f"<blockquote>{text}</blockquote>"' in approval
+
+
+
+def test_strict_entry_screens_refresh_after_channel_configuration_changes():
+    strict = source("vault/strict_entry.py")
+    channels = source("vault/channel_setup.py")
+    assert "async def refresh_existing_user_screens(bot)" in strict
+    assert "SELECT user_id, chat_id FROM pv_user_screens WHERE kind = 'strict_entry'" in strict
+    assert "await _refresh_strict_entry_users(bot)" in channels
+    assert "reply_markup=None, parse_mode=\"HTML\"" in strict
