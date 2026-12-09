@@ -218,8 +218,8 @@ async def channel_confirm(callback: CallbackQuery, state: FSMContext, bot) -> No
     text = "Channel added to this feature." if added else "Channel is already in this feature."
     if request_approval_link:
         text += (
-            "\\n\\n<b>Request Channel Link</b>\\n"
-                       f"<code>{request_approval_link}</code>\\n\\n"
+            "\n\n<b>Request Channel Link</b>\n"
+                       f"<code>{request_approval_link}</code>\n\n"
             "Share this link with users. They will send a join request for approval."
         )
     await callback.message.answer(
