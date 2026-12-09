@@ -13,7 +13,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, Message
 
-from config import DEFAULT_JOIN_BUTTON_LABEL, INTERVAL_HOURS, MAX_TRACKED_POSTS
+from config import DEFAULT_ALERT_TEMPLATE, DEFAULT_JOIN_BUTTON_LABEL, INTERVAL_HOURS, MAX_TRACKED_POSTS
 import vault.db as db
 from domain import as_utc, caption_too_long, compose_caption, is_album_event, render_alert, utcnow
 from vault.common import answer, is_owner, notify_owner, safe_delete, touch
@@ -297,7 +297,7 @@ async def receive_content(message: Message, state: FSMContext) -> None:
     mapping = await db.get_mapping(mapping_id)
     source_channel = await db.get_channel(mapping["source_chat_id"])
     alert_event_at = utcnow()
-    alert_template = await db.get_text("alert_template")
+    alert_template = await db.get_text("alert_template") or DEFAULT_ALERT_TEMPLATE
     alert_block = render_alert(
         alert_template,
         alert_event_at,
@@ -305,7 +305,6 @@ async def receive_content(message: Message, state: FSMContext) -> None:
     )
     final_caption = compose_caption(caption, alert_block)
     label = await db.get_text("join_button_label") or DEFAULT_JOIN_BUTTON_LABEL
-    mapping = await db.get_mapping(mapping_id)
     too_long = caption_too_long(final_caption, content["type"])
     await state.set_state(PublishFlow.preview)
     await state.update_data(
