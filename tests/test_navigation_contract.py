@@ -254,4 +254,7 @@ def test_strict_entry_completed_backup_buttons_do_not_create_a_separate_unlock_m
     assert 'rows.append([button("✦", "pv:se:tick")])' in keys
     assert 'lines.append("Access Unlocked ✦")' not in texts
     assert "backups_complete = bool(backups) and all(" in keys
-    assert "strict_user_keyboard(backups, targets, done, backup_link_mode)" in source("vault/strict_entry.py")
+    strict = source("vault/strict_entry.py")
+    assert "keyboard = strict_user_keyboard(" in strict
+    assert "backup_request_links=backup_request_links" in strict
+    assert "target_links=target_links" in strict
