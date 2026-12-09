@@ -177,7 +177,8 @@ def channel_picker(request_id: int, label: str = "Choose Channel") -> ReplyKeybo
 
 
 def texts_keyboard(feature: str, keys: list[str]) -> InlineKeyboardMarkup:
-    rows = [[button(key.replace("_", " ").title(), f"pv:txt:{feature}:{key}")] for key in keys]
+    labels = {"strict_context": "Backup Instructions"}
+    rows = [[button(labels.get(key, key.replace("_", " ").title()), f"pv:txt:{feature}:{key}")] for key in keys]
     rows.append([button("Back", FEATURE_HOME.get(feature, "pv:home"))])
     return markup(rows)
 
