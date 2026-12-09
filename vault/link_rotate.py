@@ -92,7 +92,7 @@ async def show_link_rotate_channel_list(callback: CallbackQuery) -> None:
     channels = await db.list_feature_channels("link_rotate", section)
     title = "Source Channels" if section == "source" else "Destination Channels"
     lines = [
-        f"• {channel.get('title') or channel['chat_id']} — <code>{channel['chat_id']}</code>"
+        f"• {escape(str(channel.get('title') or channel['chat_id']))} — <code>{channel['chat_id']}</code>"
         for channel in channels
     ]
     body = "\n".join(lines) if lines else "No channels added yet."
