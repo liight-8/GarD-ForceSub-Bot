@@ -168,15 +168,14 @@ async def _grant_targets(bot, user_id: int, chat_id: int, backups: list[dict]) -
             await bot.send_message(user_id, f"<blockquote>{welcome}</blockquote>", parse_mode="HTML")
 
 
-async def _send_join_link(callback: CallbackQuery, bot, channel_id: int, label: str = "JOIN") -> None:
+async def _send_join_link(callback: CallbackQuery, bot, channel_id: int, section: str) -> None:
     channel = await db.get_channel(channel_id)
-    is_backup = await db.is_feature_channel("strict_entry", channel_id, "backup")
-    is_target = await db.is_feature_channel("strict_entry", channel_id, "target")
-    if not channel or not (is_backup or is_target):
+    configured = await db.is_feature_channel("strict_entry", channel_id, section)
+    if not channel or not configured:
         await answer(callback, "Channel is no longer configured.", True)
         return
     url = channel.get("public_link")
-    if not url and is_target:
+    if not url and section == "target":
         existing = await db.get_user_invite(callback.from_user.id, channel_id)
         active = (
             existing and existing["status"] == "active"
@@ -223,13 +222,18 @@ async def _send_join_link(callback: CallbackQuery, bot, channel_id: int, label: 
 @user_router.callback_query(F.data.startswith("pv:se:backup:"))
 async def backup_link(callback: CallbackQuery, bot) -> None:
     channel_id = int(callback.data.split(":")[3])
-    await _send_join_link(callback, bot, channel_id)
+    await _send_join_link(callback, bot, channel_id, "backup")
 
 
 @user_router.callback_query(F.data.startswith("pv:se:target:"))
 async def target_link(callback: CallbackQuery, bot) -> None:
+    backups = await db.list_feature_channels("strict_entry", "backup")
+    done, temporary = await live_done(bot, callback.from_user.id, backups)
+    if temporary or any(not done.get(c["chat_id"], False) for c in backups):
+        await answer(callback, "Complete the required Backup joins first.", True)
+        return
     channel_id = int(callback.data.split(":")[3])
-    await _send_join_link(callback, bot, channel_id)
+    await _send_join_link(callback, bot, channel_id, "target")
 
 
 @user_router.callback_query(F.data.startswith("pv:se:info:"))
