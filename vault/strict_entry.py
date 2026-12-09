@@ -14,7 +14,7 @@ from config import INVITE_TTL
 import vault.db as db
 from domain import utcnow
 from vault.common import answer, is_owner, notify_owner, safe_delete, touch
-from vault.keyboards import back, strict_user_keyboard
+from vault.keyboards import back, strict_user_keyboard, strict_backup_link_mode_keyboard
 from vault.texts import owner_screen, strict_user_screen
 
 log = logging.getLogger("pv.strict")
@@ -50,6 +50,33 @@ async def strict_manage(callback: CallbackQuery) -> None:
         )
     await answer(callback)
 
+
+@setup_router.callback_query(F.data == "pv:se:linkmode")
+async def show_backup_link_mode(callback: CallbackQuery) -> None:
+    mode = await db.get_text("strict_backup_link_mode") or "direct"
+    label = "Direct Invite" if mode == "direct" else "Join Request"
+    await callback.message.edit_text(
+        owner_screen("Backup Link Type", f"<blockquote>Current mode: <b>{label}</b>\\n\\nChoose how Backup channel links open for users.</blockquote>"),
+        parse_mode="HTML", reply_markup=strict_backup_link_mode_keyboard(mode),
+    )
+    await answer(callback)
+
+
+@setup_router.callback_query(F.data.startswith("pv:se:linkmode:set:"))
+async def set_backup_link_mode(callback: CallbackQuery, bot) -> None:
+    mode = callback.data.rsplit(":", 1)[-1]
+    if mode not in ("direct", "request"):
+        await answer(callback, "Invalid link type.", True)
+        return
+    await db.set_text("strict_backup_link_mode", mode)
+    label = "Direct Invite" if mode == "direct" else "Join Request"
+    await callback.message.edit_text(
+        owner_screen("Backup Link Type", f"<blockquote>Current mode: <b>{label}</b>\\n\\nChoose how Backup channel links open for users.</blockquote>"),
+        parse_mode="HTML", reply_markup=strict_backup_link_mode_keyboard(mode),
+    )
+    with suppress(Exception):
+        await refresh_existing_user_screens(bot)
+    await answer(callback, "Backup link type updated.")
 
 @user_router.message(CommandStart())
 async def strict_start(message: Message, bot) -> None:
@@ -113,7 +140,8 @@ async def render_user_screen(bot, user_id: int, chat_id: int, new: bool = False)
     context = await db.get_text("strict_context") or "Join every Backup channel to unlock the Target channels."
     target_context = await db.get_text("strict_target_context") or "Join the Target channel using the button below."
     text = strict_user_screen(context, target_context, backups, targets, done)
-    keyboard = strict_user_keyboard(backups, targets, done)
+    backup_link_mode = await db.get_text("strict_backup_link_mode") or "direct"
+    keyboard = strict_user_keyboard(backups, targets, done, backup_link_mode)
     previous = await db.get_user_screen(user_id)
     if previous and not new:
         with suppress(Exception):
@@ -198,7 +226,8 @@ async def _send_join_link(callback: CallbackQuery, bot, channel_id: int, section
         await answer(callback, "Channel is no longer configured.", True)
         return
 
-    url = channel.get("public_link")
+    backup_link_mode = await db.get_text("strict_backup_link_mode") or "direct"
+    url = channel.get("public_link") if section != "backup" or backup_link_mode != "request" else None
     if not url:
         if section == "target":
             existing = await db.get_user_invite(callback.from_user.id, channel_id)
@@ -225,7 +254,9 @@ async def _send_join_link(callback: CallbackQuery, bot, channel_id: int, section
         else:
             try:
                 invite = await bot.create_chat_invite_link(
-                    chat_id=channel_id, expire_date=utcnow() + INVITE_TTL,
+                    chat_id=channel_id,
+                    expire_date=utcnow() + INVITE_TTL,
+                    creates_join_request=(backup_link_mode == "request"),
                     name=f"PV backup {callback.from_user.id}",
                 )
                 url = invite.invite_link
