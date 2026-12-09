@@ -60,13 +60,15 @@ def render_alert(template: str, uploaded_at: datetime, channel_title: str) -> st
 
 
 def compose_caption(owner_caption: str, alert_block: str | None) -> str:
-    """Owner caption always stays on top; alert block is separated by a blank line."""
-    owner_caption = (owner_caption or "").strip()
+    """Append the alert without changing any character or entity offset in the owner's caption."""
+    owner_caption = owner_caption or ""
     if not alert_block:
         return owner_caption
-    parts = [owner_caption] if owner_caption else []
-    parts.append(alert_block.strip())
-    return "\n\n".join(parts)
+    alert_block = alert_block.strip()
+    if not owner_caption:
+        return alert_block
+    separator = "" if owner_caption.endswith("\n") else "\n\n"
+    return owner_caption + separator + alert_block
 
 
 def caption_too_long(caption: str, media_type: str) -> bool:
