@@ -15,7 +15,7 @@ from aiogram.types import CallbackQuery, Message
 
 from config import DEFAULT_JOIN_BUTTON_LABEL, INTERVAL_HOURS, MAX_TRACKED_POSTS
 import vault.db as db
-from domain import as_utc, caption_too_long, compose_caption, is_album_event
+from domain import as_utc, caption_too_long, compose_caption, is_album_event, render_alert, utcnow
 from vault.common import answer, is_owner, notify_owner, safe_delete, touch
 from vault.keyboards import (
     alert_keyboard,
@@ -291,16 +291,27 @@ async def receive_content(message: Message, state: FSMContext) -> None:
     content = _extract_content(message)
     caption = message.caption or message.text or ""
     entities = [
-        {"type": e.type, "offset": e.offset, "length": e.length}
+        e.model_dump(exclude_none=True)
         for e in (message.caption_entities or message.entities or [])
     ]
-    alert_block = await _active_alert_block(mapping_id)
+    mapping = await db.get_mapping(mapping_id)
+    source_channel = await db.get_channel(mapping["source_chat_id"])
+    alert_event_at = utcnow()
+    alert_template = await db.get_text("alert_template")
+    alert_block = render_alert(
+        alert_template,
+        alert_event_at,
+        (source_channel or {}).get("title") or str(mapping["source_chat_id"]),
+    )
     final_caption = compose_caption(caption, alert_block)
     label = await db.get_text("join_button_label") or DEFAULT_JOIN_BUTTON_LABEL
     mapping = await db.get_mapping(mapping_id)
     too_long = caption_too_long(final_caption, content["type"])
     await state.set_state(PublishFlow.preview)
-    await state.update_data(content=content, caption=caption, entities=entities, alert_block=alert_block)
+    await state.update_data(
+        content=content, caption=caption, entities=entities,
+        alert_block=alert_block, alert_event_at=alert_event_at,
+    )
     with suppress(Exception):
         await message.delete()
     warning = "\n\n⚠ Final caption exceeds Telegram's limit; shorten it before confirming." if too_long else ""
@@ -475,12 +486,13 @@ async def _finish_publish(bot, state: FSMContext, data: dict, retire_id: int | N
     caption = compose_caption(data["caption"], data["alert_block"])
     sent = await send_copy(
         bot, data["destination_id"], data["content"], caption,
-        mapping["current_active_invite_link"], label,
+        mapping["current_active_invite_link"], label, data.get("entities") or [],
     )
     await db.create_post(
         mapping["id"], data["destination_id"], sent.message_id,
         json.dumps(data["content"]), data["content"]["type"],
-        data["caption"], json.dumps(data["entities"]), data["alert_block"],
+        data["caption"], data["entities"], data["alert_block"],
+        alert_uploaded_at=data.get("alert_event_at") or as_utc(sent.date),
         published_at=as_utc(sent.date),
     )
     await state.clear()
