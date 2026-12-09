@@ -85,7 +85,7 @@ def test_destination_add_creates_mapping_and_independent_initial_links():
     db = source("vault/db.py")
     assert 'await _ensure_source_link(source["chat_id"])' in channels
     assert 'WHERE id = $1 AND current_active_invite_link IS NULL' in channels
-    assert "($3::integer * INTERVAL '1 hour')" in db
+    assert "($3::integer * INTERVAL '1 second')" in db
 
 
 
@@ -98,7 +98,7 @@ def test_mappings_screen_repairs_saved_source_destination_pairs():
 
 def test_private_upload_alert_job_uses_explicit_timestamptz_parameter():
     db = source("vault/db.py")
-    assert "$2::timestamptz, $2::timestamptz, $2::timestamptz + INTERVAL '10 minutes'" in db
+    assert "$2::timestamptz, $2::timestamptz, $2::timestamptz + INTERVAL '1 minute'" in db
 
 
 def test_manual_link_rotate_posts_create_alert_and_keep_full_telegram_entities():
@@ -122,7 +122,7 @@ def test_strict_entry_user_flow_has_join_buttons_and_no_check_or_channel_heading
     strict = source("vault/strict_entry.py")
     assert 'button("JOIN", f"pv:se:backup:{chat_id}")' in keys
     assert 'button("✦", "pv:se:tick")' in keys
-    assert 'button("JOIN", f"pv:se:target:{channel[\'chat_id\']}")' in keys
+    assert 'url_button("JOIN", url)' in keys
     assert '"Access Unlocked ✦"' not in texts
     assert '"No Backup channels are configured."' not in texts
     assert '"Target channels:"' not in texts
@@ -142,7 +142,7 @@ def test_removed_link_rotate_channels_are_hidden_from_active_tracks():
 def test_user_welcome_messages_use_telegram_blockquotes():
     strict = source("vault/strict_entry.py")
     approval = source("vault/request_approval.py")
-    assert 'f"<blockquote>{escape(welcome)}</blockquote>"' in strict
+    assert "strict_user_screen(context, target_context, backups, targets, done)" in strict
     assert 'f"<blockquote>{escape(text)}</blockquote>"' in approval
 
 
@@ -250,8 +250,8 @@ def test_strict_entry_backup_link_mode_is_owner_configurable_without_schema_chan
 def test_strict_entry_completed_backup_buttons_do_not_create_a_separate_unlock_message():
     keys = source("vault/keyboards.py")
     texts = source("vault/texts.py")
-    assert "multiple_backups = len(backups) > 1" in keys
+    assert "if len(backups) > 1 or backup_link_mode == \"request\":" in keys
     assert 'rows.append([button("✦", "pv:se:tick")])' in keys
     assert 'lines.append("Access Unlocked ✦")' not in texts
-    assert "if multiple_backups:" in keys
+    assert "backups_complete = bool(backups) and all(" in keys
     assert "strict_user_keyboard(backups, targets, done, backup_link_mode)" in source("vault/strict_entry.py")
