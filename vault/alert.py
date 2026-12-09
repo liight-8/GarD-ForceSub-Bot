@@ -9,7 +9,7 @@ from aiogram import Router, F
 from aiogram.types import MessageEntity
 from aiogram.exceptions import TelegramBadRequest
 
-from domain import as_utc, compose_caption, is_album_event, render_alert
+from domain import as_utc, caption_entities_with_alert, compose_caption, is_album_event, render_alert
 import vault.db as db
 from vault.common import notify_owner
 from vault.keyboards import markup, url_button
@@ -46,7 +46,7 @@ async def private_channel_post(message, bot) -> None:
                 continue
             try:
                 await _silent_caption_edit(
-                    bot, post, compose_caption(post["owner_caption"], block),
+                    bot, post, compose_caption(post["owner_caption"], block), block,
                     mapping.get("current_active_invite_link") or "",
                     await db.get_text("join_button_label") or "JOIN CHANNEL",
                 )
@@ -64,13 +64,14 @@ async def private_channel_post(message, bot) -> None:
                 await db.release_lock(lease, "alert")
 
 
-async def _silent_caption_edit(bot, post: dict, caption: str, link: str, label: str) -> None:
+async def _silent_caption_edit(bot, post: dict, caption: str, alert_block: str, link: str, label: str) -> None:
     """Edit the existing post silently, retaining all original caption entities."""
     keyboard = markup([[url_button(label, link)]] if link else [])
     raw_entities = post.get("entities") or []
     if isinstance(raw_entities, str):
         raw_entities = json.loads(raw_entities)
-    entities = [MessageEntity(**item) for item in raw_entities]
+    entity_data = caption_entities_with_alert(post.get("owner_caption") or "", alert_block, raw_entities)
+    entities = [MessageEntity(**item) for item in entity_data]
     if post["media_type"] == "text":
         await bot.edit_message_text(
             chat_id=post["destination_chat_id"], message_id=post["active_message_id"],
