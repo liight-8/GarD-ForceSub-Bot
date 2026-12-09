@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import logging
 
 from aiogram import Router, F
+from aiogram.types import MessageEntity
 from aiogram.exceptions import TelegramBadRequest
 
 from domain import as_utc, compose_caption, is_album_event, render_alert
@@ -63,15 +65,21 @@ async def private_channel_post(message, bot) -> None:
 
 
 async def _silent_caption_edit(bot, post: dict, caption: str, link: str, label: str) -> None:
-    """Editing a channel post does not notify members or move the post."""
+    """Edit the existing post silently, retaining all original caption entities."""
     keyboard = markup([[url_button(label, link)]] if link else [])
+    raw_entities = post.get("entities") or []
+    if isinstance(raw_entities, str):
+        raw_entities = json.loads(raw_entities)
+    entities = [MessageEntity(**item) for item in raw_entities]
     if post["media_type"] == "text":
         await bot.edit_message_text(
             chat_id=post["destination_chat_id"], message_id=post["active_message_id"],
-            text=caption, reply_markup=keyboard, disable_web_page_preview=True,
+            text=caption, entities=entities or None, parse_mode=None,
+            reply_markup=keyboard, disable_web_page_preview=True,
         )
     else:
         await bot.edit_message_caption(
             chat_id=post["destination_chat_id"], message_id=post["active_message_id"],
-            caption=caption or None, reply_markup=keyboard,
+            caption=caption or None, caption_entities=entities or None, parse_mode=None,
+            reply_markup=keyboard,
         )
