@@ -309,16 +309,26 @@ async def channel_remove_confirm(callback: CallbackQuery, bot) -> None:
         # Preserve published posts and existing invite links. Pause every
         # affected route so it cannot rotate or publish against a detached
         # channel. The owner can still inspect the retained mapping history.
-        affected = await db.list_mappings(
-            source_id=chat_id if section == "source" else None,
-            destination_id=chat_id if section == "destination" else None,
-        )
+        if section == "source":
+            affected = await db.list_mappings(source_id=chat_id)
+        elif section == "destination":
+            affected = await db.list_mappings(destination_id=chat_id)
+        else:
+            affected = (
+                await db.list_mappings(source_id=chat_id)
+                + await db.list_mappings(destination_id=chat_id)
+            )
+        seen_mapping_ids = set()
         for mapping in affected:
-            await db.set_mapping_paused(mapping["id"], True)
+            if mapping["id"] not in seen_mapping_ids:
+                seen_mapping_ids.add(mapping["id"])
+                await db.set_mapping_paused(mapping["id"], True)
         detail = (
-            f"The {section} channel was removed. {len(affected)} related mapping(s) "
+            f"The {section} channel was removed. {len(seen_mapping_ids)} related mapping(s) "
             "were paused. Existing published posts and invite links were preserved."
-            if section else "The channel was removed from Link Rotate."
+            if section else
+            f"The channel was removed. {len(seen_mapping_ids)} related mapping(s) were paused. "
+            "Existing published posts and invite links were preserved."
         )
     else:
         detail = "The channel was removed from this feature."
