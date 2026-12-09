@@ -95,7 +95,7 @@ async def show_link_rotate_channel_list(callback: CallbackQuery) -> None:
         f"• {channel.get('title') or channel['chat_id']} — <code>{channel['chat_id']}</code>"
         for channel in channels
     ]
-    body = "\\n".join(lines) if lines else "No channels added yet."
+    body = "\n".join(lines) if lines else "No channels added yet."
     await callback.message.edit_text(
         owner_screen(title, body, "Use Remove beside a channel to detach it safely."),
         reply_markup=link_rotate_channel_list_keyboard(channels, section),
@@ -116,14 +116,14 @@ async def show_link_rotate_channel_detail(callback: CallbackQuery) -> None:
     right_lines = [f"{key.replace('_', ' ').title()}: {'Yes' if value else 'No'}"
                    for key, value in rights.items() if key != "is_admin"]
     body = (
-        f"Name: {channel.get('title') or channel_id}\\n"
-        f"ID: <code>{channel_id}</code>\\n"
-        f"Type: {channel.get('chat_type') or 'channel'}\\n"
+        f"Name: {channel.get('title') or channel_id}\n"
+        f"ID: <code>{channel_id}</code>\n"
+        f"Type: {channel.get('chat_type') or 'channel'}\n"
         f"Username: @{channel['username']}" if channel.get("username") else
-        f"Name: {channel.get('title') or channel_id}\\nID: <code>{channel_id}</code>\\nType: {channel.get('chat_type') or 'channel'}"
+        f"Name: {channel.get('title') or channel_id}\nID: <code>{channel_id}</code>\nType: {channel.get('chat_type') or 'channel'}"
     )
     if right_lines:
-        body += "\\n\\n" + "\\n".join(right_lines)
+        body += "\n\n" + "\n".join(right_lines)
     await callback.message.edit_text(
         owner_screen("Channel Details", body),
         parse_mode="HTML",
