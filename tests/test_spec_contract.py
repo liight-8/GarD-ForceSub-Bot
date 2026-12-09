@@ -111,7 +111,7 @@ def test_link_rotate_manual_reupload_controls_and_owner_flow():
     assert 'F.data.startswith("pv:lr:reupload:channel:")' in link_rotate
     assert 'F.data.startswith("pv:lr:reupload:post:")' in link_rotate
     assert 'F.data.startswith("pv:lr:reupload:confirm:")' in link_rotate
-    assert 'start_replacement(bot, post_id, "MANUAL_REUPLOAD")' in link_rotate
+    assert 'start_replacement(bot, post_id, "SAFETY_REFRESH")' in link_rotate
     assert "status = 'active'" in replacement
 
 
