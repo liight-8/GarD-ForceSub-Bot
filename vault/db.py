@@ -548,6 +548,40 @@ async def update_post_alert(post_id: int, alert_block: str, uploaded_at) -> None
     )
 
 
+async def delete_post_record(post_id: int, mapping_id: int) -> bool:
+    """Hard-delete one released post and its cascading replacement-operation data.
+
+    Keep mapping/channel configuration and active invite-link state untouched.
+    Cancel the mapping's pending alert job only when no active tracked posts
+    remain on that route.
+    """
+    result = await execute(
+        """
+        DELETE FROM pv_link_posts
+        WHERE id = $1 AND mapping_id = $2 AND status IN ('active', 'legacy')
+        """,
+        post_id,
+        mapping_id,
+    )
+    deleted = "DELETE 1" in result
+    if not deleted:
+        return False
+    await execute(
+        """
+        UPDATE pv_alert_jobs
+        SET status = 'cancelled', updated_at = NOW()
+        WHERE mapping_id = $1
+          AND status IN ('pending', 'running')
+          AND NOT EXISTS (
+              SELECT 1 FROM pv_link_posts
+              WHERE mapping_id = $1 AND status IN ('active', 'legacy')
+          )
+        """,
+        mapping_id,
+    )
+    return True
+
+
 async def mark_post_status(post_id: int, version: int, status: str) -> bool:
     result = await execute(
         "UPDATE pv_link_posts SET status = $3, version = version + 1, updated_at = NOW() WHERE id = $1 AND version = $2",
