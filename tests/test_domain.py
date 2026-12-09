@@ -49,10 +49,12 @@ def test_alert_block_renders_safe_symbols_and_ist_time():
     assert "black square" not in block
 
 
-def test_owner_caption_stays_above_alert_block():
+def test_owner_caption_stays_above_alert_block_without_mutating_original_text():
     caption = compose_caption("My caption", "✦ NEW POST ALERT\n◷ 1:00 PM")
-    assert caption.startswith("My caption\n\n✦ NEW POST ALERT")
+    assert caption == "My caption\n\n✦ NEW POST ALERT\n◷ 1:00 PM"
+    assert compose_caption("  > quoted\n", "ALERT") == "  > quoted\nALERT"
     assert compose_caption("Only caption", None) == "Only caption"
+    assert compose_caption("", "ALERT") == "ALERT"
 
 
 def test_caption_limits():
