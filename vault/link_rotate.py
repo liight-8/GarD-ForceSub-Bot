@@ -17,7 +17,7 @@ from aiogram.types import CallbackQuery, Message
 from config import DEFAULT_ALERT_TEMPLATE, DEFAULT_JOIN_BUTTON_LABEL, INTERVAL_SECONDS, MAX_TRACKED_POSTS
 import vault.db as db
 from domain import as_utc, caption_too_long, compose_caption, is_album_event, render_alert, utcnow
-from vault.common import answer, is_owner, notify_owner, safe_delete, touch
+from vault.common import answer, is_owner, notify_owner, safe_delete, safe_message_edit, touch
 from vault.keyboards import (
     alert_keyboard,
     back,
@@ -94,7 +94,7 @@ async def show_mappings(callback: CallbackQuery) -> None:
             f"Destination: {destination_name} (<code>{m['destination_chat_id']}</code>)</blockquote>"
         )
     body = "\n".join(lines) or "No active mappings. Add a Source and a Destination first."
-    await callback.message.edit_text(
+    await safe_message_edit(callback.message,
         owner_screen("Mappings", body, "Each route keeps its own invite link; one shared interval controls all routes."),
         reply_markup=mappings_keyboard(mappings), parse_mode="HTML",
     )
@@ -368,7 +368,7 @@ async def reupload_post_confirmed(callback: CallbackQuery, bot) -> None:
         )
         return
 
-    result = await start_replacement(bot, post_id, "MANUAL_REUPLOAD")
+    result = await start_replacement(bot, post_id, "SAFETY_REFRESH")
     if result == "done":
         title, body = "Re-upload complete", (
             f"Post #{post_id} was re-uploaded. The new copy has the current JOIN button and saved alert text. "
