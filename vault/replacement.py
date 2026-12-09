@@ -114,7 +114,23 @@ async def start_replacement(bot, post_id: int, operation_type: str) -> str:
         label = await db.get_text("join_button_label") or "JOIN CHANNEL"
         caption = compose_caption(latest["owner_caption"], latest.get("alert_block"))
         raw_content = latest.get("content") or {}
-        content = json.loads(raw_content) if isinstance(raw_content, str) else raw_content
+        content = raw_content
+        # Some older rows may contain JSON encoded more than once. Decode
+        # until the stored content is the expected mapping, never pass a
+        # plain string into send_copy(content.get(...)).
+        for _ in range(3):
+            if isinstance(content, str):
+                try:
+                    content = json.loads(content)
+                except (TypeError, ValueError):
+                    break
+            else:
+                break
+        if not isinstance(content, dict):
+            raise ValueError(
+                f"Invalid stored post content for Post #{post_id}: "
+                f"expected object, got {type(content).__name__}"
+            )
         try:
             sent = await send_copy(
                 bot, latest["destination_chat_id"], content, caption, link, label,
