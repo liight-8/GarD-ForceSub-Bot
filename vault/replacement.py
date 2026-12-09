@@ -141,7 +141,7 @@ async def start_replacement(bot, post_id: int, operation_type: str) -> str:
             await notify_owner(
                 bot,
                 "<b>Replacement send failed</b>\n\n"
-                f"Post #{post_id}: {code}. The working copy was kept and the job will retry.",
+                f"Post #{post_id}: {code} ({str(exc)[:240]}). The working copy was kept and the job will retry.",
                 fingerprint=f"replace|send|{post_id}|{code}",
             )
             return "failed"
