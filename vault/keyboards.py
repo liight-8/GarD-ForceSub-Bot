@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, KeyboardButton, KeyboardButtonRequestChat, ReplyKeyboardMarkup
 
 
@@ -144,10 +145,28 @@ def reupload_channel_keyboard(channels: list[dict]) -> InlineKeyboardMarkup:
     return markup(rows)
 
 
+def _reupload_post_label(post: dict) -> str:
+    content = post.get("content") or {}
+    if isinstance(content, str):
+        try:
+            content = json.loads(content)
+        except (TypeError, ValueError):
+            content = {}
+    content = content if isinstance(content, dict) else {}
+    preview = post.get("owner_caption") or content.get("text") or content.get("caption") or ""
+    preview = " ".join(str(preview).split())
+    media = str(post.get("media_type") or content.get("type") or "post").upper()
+    if preview:
+        preview = preview[:34] + ("…" if len(preview) > 34 else "")
+        return f"#{post['id']} · {media} · {preview}"
+    published = str(post.get("published_at") or "")[:10]
+    return f"#{post['id']} · {media} · {published or 'No caption'}"
+
+
 def reupload_posts_keyboard(posts: list[dict], channel_id: int) -> InlineKeyboardMarkup:
     rows = [
         [button(
-            f"Post #{post['id']} · {post['active_message_id']}",
+            _reupload_post_label(post),
             f"pv:lr:reupload:post:{post['id']}",
         )]
         for post in posts

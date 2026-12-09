@@ -14,7 +14,7 @@ from aiogram.types import BufferedInputFile, CallbackQuery, Message
 from config import OWNER_IDS
 import vault.db as db
 from domain import csv_export, ist_date_string
-from vault.common import answer, is_owner, touch
+from vault.common import answer, is_owner, touch, safe_message_edit
 from vault.keyboards import back, profile_keyboard, statistics_keyboard, user_rows_keyboard
 from vault.texts import owner_screen
 
@@ -42,7 +42,7 @@ async def show_overview(callback: CallbackQuery) -> None:
         "</blockquote>",
         "Only users who pressed /start are counted.",
     )
-    await callback.message.edit_text(text, parse_mode="HTML", reply_markup=statistics_keyboard(1, 1))
+    await safe_message_edit(callback.message,text, parse_mode="HTML", reply_markup=statistics_keyboard(1, 1))
     await answer(callback)
 
 
@@ -51,7 +51,7 @@ async def user_page(callback: CallbackQuery) -> None:
     page = int(callback.data.split(":")[3])
     rows, total = await db.get_user_page(page, OWNER_IDS, page_size=10)
     pages = max(1, (total + 9) // 10)
-    await callback.message.edit_text(
+    await safe_message_edit(callback.message,
         owner_screen("Users", f"Page {page} of {pages} · {total} users", "Select a user for details."),
         parse_mode="HTML", reply_markup=user_rows_keyboard(rows, page, pages),
     )
@@ -65,7 +65,7 @@ async def user_profile(callback: CallbackQuery) -> None:
     if not row:
         await answer(callback, "User not found.")
         return
-    await callback.message.edit_text(
+    await safe_message_edit(callback.message,
         owner_screen(
             "User profile",
             "<blockquote>"
@@ -85,7 +85,7 @@ async def user_profile(callback: CallbackQuery) -> None:
 async def search_start(callback: CallbackQuery, state: FSMContext) -> None:
     await state.clear()
     await state.set_state(SearchFlow.query)
-    await callback.message.edit_text(
+    await safe_message_edit(callback.message,
         owner_screen("Search users", "Send a name, @username or numeric ID.", "Type /cancel to abort."),
         parse_mode="HTML", reply_markup=back("pv:st:home"),
     )

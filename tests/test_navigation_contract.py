@@ -258,3 +258,32 @@ def test_strict_entry_completed_backup_buttons_do_not_create_a_separate_unlock_m
     assert "keyboard = strict_user_keyboard(" in strict
     assert "backup_request_links=backup_request_links" in strict
     assert "target_links=target_links" in strict
+
+
+def test_manual_reupload_uses_existing_database_operation_type():
+    link = source("vault/link_rotate.py")
+    schema = source("supabase/migrations/001_initial.sql")
+    assert 'start_replacement(bot, post_id, "SAFETY_REFRESH")' in link
+    assert "MANUAL_REUPLOAD" not in link
+    assert "('ALERT_REPOST', 'SAFETY_REFRESH')" in schema
+
+
+def test_duplicate_message_edits_are_handled_across_owner_features():
+    common = source("vault/common.py")
+    assert "async def safe_message_edit(" in common
+    for path in (
+        "vault/link_rotate.py", "vault/strict_entry.py",
+        "vault/request_approval.py", "vault/channel_setup.py",
+        "vault/statistics.py", "vault/broadcast.py", "vault/owner.py",
+    ):
+        code = source(path)
+        assert "await safe_message_edit(callback.message," in code
+        assert "await callback.message.edit_text(" not in code
+
+
+def test_reupload_picker_uses_content_not_telegram_message_id_as_label():
+    keys = source("vault/keyboards.py")
+    link = source("vault/link_rotate.py")
+    assert "def _reupload_post_label(" in keys
+    assert "owner_caption" in keys and "media_type" in keys
+    assert "Only include routes that are still fully configured" in link
