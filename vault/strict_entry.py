@@ -170,23 +170,43 @@ async def _grant_targets(bot, user_id: int, chat_id: int, backups: list[dict]) -
 
 async def _send_join_link(callback: CallbackQuery, bot, channel_id: int, label: str = "JOIN") -> None:
     channel = await db.get_channel(channel_id)
-    configured = (
-        await db.is_feature_channel("strict_entry", channel_id, "backup")
-        or await db.is_feature_channel("strict_entry", channel_id, "target")
-    )
-    if not channel or not configured:
+    is_backup = await db.is_feature_channel("strict_entry", channel_id, "backup")
+    is_target = await db.is_feature_channel("strict_entry", channel_id, "target")
+    if not channel or not (is_backup or is_target):
         await answer(callback, "Channel is no longer configured.", True)
         return
     url = channel.get("public_link")
-    if not url:
+    if not url and is_target:
+        existing = await db.get_user_invite(callback.from_user.id, channel_id)
+        active = (
+            existing and existing["status"] == "active"
+            and (not existing.get("expires_at") or existing["expires_at"] > utcnow())
+        )
+        if active:
+            url = existing["invite_link"]
+        else:
+            try:
+                invite = await bot.create_chat_invite_link(
+                    chat_id=channel_id, member_limit=1, expire_date=utcnow() + INVITE_TTL,
+                    name=f"PV {callback.from_user.id}",
+                )
+                saved = await db.save_user_invite(
+                    callback.from_user.id, channel_id, invite.invite_link, utcnow() + INVITE_TTL
+                )
+                url = saved["invite_link"] if saved else invite.invite_link
+            except Exception as exc:
+                log.warning("Could not create target join link for %s: %s", channel_id, exc)
+                await answer(callback, "Join link is temporarily unavailable.", True)
+                return
+    elif not url:
         try:
             invite = await bot.create_chat_invite_link(
-                chat_id=channel_id, member_limit=1, expire_date=utcnow() + INVITE_TTL,
-                name=f"PV {callback.from_user.id}",
+                chat_id=channel_id, expire_date=utcnow() + INVITE_TTL,
+                name=f"PV backup {callback.from_user.id}",
             )
             url = invite.invite_link
         except Exception as exc:
-            log.warning("Could not create join link for %s: %s", channel_id, exc)
+            log.warning("Could not create backup join link for %s: %s", channel_id, exc)
             await answer(callback, "Join link is temporarily unavailable.", True)
             return
     await bot.send_message(
