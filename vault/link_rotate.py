@@ -350,7 +350,24 @@ async def reupload_post_confirmed(callback: CallbackQuery, bot) -> None:
         await answer(callback, "The route is unavailable. The existing post was not changed.", True)
         return
 
-    await answer(callback, "Re-upload started. Please wait.")
+    await answer(callback, "Preparing a fresh invite link and updating tracked posts…")
+    # Rotate the mapping first: every tracked post receives the new link before
+    # the previous invite is revoked. Never publish a replacement with a stale
+    # or primary-channel invite URL if rotation did not complete.
+    rotation_result = await rotate_mapping(bot, mapping["id"])
+    if rotation_result != "done":
+        await callback.message.edit_text(
+            owner_screen(
+                "Re-upload paused",
+                f"Fresh invite rotation could not be completed ({rotation_result}). "
+                "The previous invite remains active and the selected post was not replaced. "
+                "Both owners are notified when a rotation step fails.",
+            ),
+            reply_markup=back("pv:lr:reupload"),
+            parse_mode="HTML",
+        )
+        return
+
     result = await start_replacement(bot, post_id, "MANUAL_REUPLOAD")
     if result == "done":
         title, body = "Re-upload complete", (
