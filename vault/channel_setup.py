@@ -173,7 +173,7 @@ async def channel_shared(message: Message, state: FSMContext, bot) -> None:
         await message.delete()
     await safe_delete(bot, message.chat.id, data.get("picker_message_id"))
     await message.answer(
-        owner_screen("Add channel?", f"{info['title']} (<code>{info['chat_id']}</code>) → <b>{feature}</b> / {section}.", "Confirm to add it to this feature only."),
+        owner_screen("Add channel?", f"<blockquote>{info['title']} (<code>{info['chat_id']}</code>)</blockquote>\nAdd to <b>{feature}</b> / {section}?", "Confirm to add it to this feature only."),
         parse_mode="HTML",
         reply_markup=confirm_keyboard("pv:ch:confirm", "pv:ch:cancel"),
     )
@@ -291,7 +291,7 @@ async def channel_remove_ask(callback: CallbackQuery) -> None:
     chat_id = int(parts[-1])
     scope = f" / {section}" if section else ""
     await callback.message.edit_text(
-        owner_screen("Remove channel?", f"Remove <code>{chat_id}</code> from <b>{feature}{scope}</b> only?"),
+        owner_screen("Remove channel?", f"<blockquote><code>{chat_id}</code> · {feature}{scope}</blockquote>\nRemove this channel from this feature only?"),
         parse_mode="HTML",
         reply_markup=remove_confirm_keyboard(feature, chat_id, section),
     )
@@ -356,7 +356,7 @@ async def channel_offer_ask(callback: CallbackQuery) -> None:
         if section else f"pv:ch:offer_confirm:{feature}:{chat_id}"
     )
     await callback.message.edit_text(
-        owner_screen("Add to feature?", f"Add channel <code>{chat_id}</code> to <b>{feature}</b>{section_line}?"),
+        owner_screen("Add to feature?", f"<blockquote>Channel <code>{chat_id}</code></blockquote>\nAdd to <b>{feature}</b>{section_line}?"),
         parse_mode="HTML",
         reply_markup=confirm_keyboard(confirm_data, "pv:ch:ignore"),
     )
