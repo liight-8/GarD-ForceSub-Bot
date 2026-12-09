@@ -141,7 +141,39 @@ async def render_user_screen(bot, user_id: int, chat_id: int, new: bool = False)
     target_context = await db.get_text("strict_target_context") or "Join the Target channel using the button below."
     text = strict_user_screen(context, target_context, backups, targets, done)
     backup_link_mode = await db.get_text("strict_backup_link_mode") or "direct"
-    keyboard = strict_user_keyboard(backups, targets, done, backup_link_mode)
+    backup_request_links: dict[int, str] = {}
+    if backup_link_mode == "request":
+        # Put a real join-request URL on each JOIN button before the user taps it.
+        # Reuse the per-user/channel invite while it remains active.
+        for channel in backups:
+            channel_id = channel["chat_id"]
+            if done.get(channel_id):
+                continue
+            existing = await db.get_user_invite(user_id, channel_id)
+            active = (
+                existing and existing["status"] == "active"
+                and (not existing.get("expires_at") or existing["expires_at"] > utcnow())
+            )
+            if not active:
+                try:
+                    invite = await bot.create_chat_invite_link(
+                        chat_id=channel_id,
+                        expire_date=utcnow() + INVITE_TTL,
+                        creates_join_request=True,
+                        name=f"PV backup request {user_id}",
+                    )
+                    await db.save_user_invite(
+                        user_id, channel_id, invite.invite_link, utcnow() + INVITE_TTL
+                    )
+                    existing = await db.get_user_invite(user_id, channel_id)
+                except Exception as exc:
+                    log.warning("Could not prepare backup request link for %s: %s", channel_id, exc)
+                    existing = None
+            if existing and existing.get("status") == "active":
+                backup_request_links[channel_id] = existing["invite_link"]
+    keyboard = strict_user_keyboard(
+        backups, targets, done, backup_link_mode, backup_request_links=backup_request_links
+    )
     previous = await db.get_user_screen(user_id)
     if previous and not new:
         with suppress(Exception):
@@ -320,7 +352,7 @@ async def backup_done(callback: CallbackQuery) -> None:
 @user_router.chat_join_request()
 async def join_request(update, bot) -> None:
     """Temporary pending state only; no permanent join history is stored."""
-    request = update.join_request
+    request = update
     if await db.is_feature_channel("strict_entry", request.chat.id, "backup"):
         await db.save_pending_request(
             request.from_user.id, request.chat.id, "pending",
