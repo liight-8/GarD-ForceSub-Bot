@@ -14,7 +14,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, Message
 
-from config import DEFAULT_ALERT_TEMPLATE, DEFAULT_JOIN_BUTTON_LABEL, INTERVAL_HOURS, MAX_TRACKED_POSTS
+from config import DEFAULT_ALERT_TEMPLATE, DEFAULT_JOIN_BUTTON_LABEL, INTERVAL_SECONDS, MAX_TRACKED_POSTS
 import vault.db as db
 from domain import as_utc, caption_too_long, compose_caption, is_album_event, render_alert, utcnow
 from vault.common import answer, is_owner, notify_owner, safe_delete, touch
@@ -187,7 +187,7 @@ async def show_mapping(callback: CallbackQuery) -> None:
     await callback.message.edit_text(
         owner_screen(
             mapping_title(mapping),
-            f"{details}\n<blockquote>Link: {link_state}\nRoute: every {interval_label(mapping['interval_hours'])}.</blockquote>",
+            f"{details}\n<blockquote>Link: {link_state}\nRoute: every {interval_label(mapping['interval_seconds'])}.</blockquote>",
             "Changing the interval resets the next run to now + interval.",
         ),
         reply_markup=mapping_keyboard(mapping), parse_mode="HTML",
@@ -199,11 +199,11 @@ async def show_mapping(callback: CallbackQuery) -> None:
 async def change_interval(callback: CallbackQuery) -> None:
     _, _, _, mapping_id, hours = callback.data.split(":")
     hours = int(hours)
-    if hours not in INTERVAL_HOURS:
+    if hours not in INTERVAL_SECONDS:
         await answer(callback)
         return
     await db.set_link_rotate_interval(hours)
-    await answer(callback, f"Shared interval set to {hours} hours", True)
+    await answer(callback, f"Shared interval set to {interval_label(hours)}", True)
     await show_global_interval(callback)
 
 
@@ -247,13 +247,13 @@ async def rotate_confirm(callback: CallbackQuery, bot) -> None:
 
 @router.callback_query(F.data == "pv:lr:interval")
 async def show_global_interval(callback: CallbackQuery) -> None:
-    raw = await db.get_text("link_rotate_interval_hours")
+    raw = await db.get_text("link_rotate_interval_seconds")
     try:
         current = int(raw)
     except (TypeError, ValueError):
-        current = 12
+        current = 43200
     await callback.message.edit_text(
-        owner_screen("Rotation Interval", f"One interval applies to every Source → Destination route.\n\nCurrent interval: <b>{current} hours</b>"),
+        owner_screen("Rotation Interval", f"One interval applies to every Source → Destination route.\n\nCurrent interval: <b>{interval_label(current)}</b>"),
         reply_markup=global_interval_keyboard(current), parse_mode="HTML",
     )
     await answer(callback)
