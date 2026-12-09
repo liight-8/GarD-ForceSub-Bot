@@ -540,7 +540,7 @@ async def open_alert_job(mapping_id: int, event_at) -> dict:
     row = await fetchrow(
         """
         INSERT INTO pv_alert_jobs(mapping_id, first_event_at, latest_event_at, due_at)
-        VALUES ($1, $2, $2, $2 + INTERVAL '10 minutes')
+        VALUES ($1, $2::timestamptz, $2::timestamptz, $2::timestamptz + INTERVAL '10 minutes')
         ON CONFLICT (mapping_id) WHERE status IN ('pending', 'running')
         DO UPDATE SET latest_event_at = EXCLUDED.latest_event_at, updated_at = NOW()
         RETURNING *
