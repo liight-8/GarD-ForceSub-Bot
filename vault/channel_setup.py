@@ -300,19 +300,32 @@ async def channel_remove_ask(callback: CallbackQuery) -> None:
 
 @router.callback_query(F.data.startswith("pv:ch:remove_confirm:"))
 async def channel_remove_confirm(callback: CallbackQuery, bot) -> None:
-    _, _, _, feature, chat_id = callback.data.split(":", 4)
-    chat_id = int(chat_id)
-    await db.remove_feature_channel(feature, chat_id)
+    parts = callback.data.split(":")
+    feature = parts[3]
+    section = parts[4] if feature == "link_rotate" and len(parts) == 6 else None
+    chat_id = int(parts[-1])
+    await db.remove_feature_channel(feature, chat_id, section)
     if feature == "link_rotate":
-        from vault.rotation import neutralise_channel
-
-        await neutralise_channel(bot, chat_id, source=(chat_id in {
-            m["source_chat_id"] for m in await db.list_mappings()
-        }))
+        # Preserve published posts and existing invite links. Pause every
+        # affected route so it cannot rotate or publish against a detached
+        # channel. The owner can still inspect the retained mapping history.
+        affected = await db.list_mappings(
+            source_id=chat_id if section == "source" else None,
+            destination_id=chat_id if section == "destination" else None,
+        )
+        for mapping in affected:
+            await db.set_mapping_paused(mapping["id"], True)
+        detail = (
+            f"The {section} channel was removed. {len(affected)} related mapping(s) "
+            "were paused. Existing published posts and invite links were preserved."
+            if section else "The channel was removed from Link Rotate."
+        )
+    else:
+        detail = "The channel was removed from this feature."
     with suppress(Exception):
         await callback.message.delete()
     await callback.message.answer(
-        owner_screen("Removed", "The channel was removed from this feature."),
+        owner_screen("Removed", detail),
         parse_mode="HTML",
         reply_markup=feature_back(feature),
     )
