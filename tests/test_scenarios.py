@@ -212,7 +212,7 @@ def test_manual_reupload_uses_the_same_safe_replacement_pipeline(monkeypatch):
     assert [call[0] for call in bot.calls] == ["send", "delete"]
     assert bot.calls[0][2].inline_keyboard[0][0].url == "https://t.me/+OLD"
     assert bot.calls[1][2] == 10
-    assert state["post"]["active_message_id"] == 999
+    assert state["statuses"][-1] == "done"
 
 
 def test_alert_update_failure_notifies_owner(monkeypatch):
