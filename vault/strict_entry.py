@@ -212,7 +212,7 @@ async def _send_join_link(callback: CallbackQuery, bot, channel_id: int, section
         callback.from_user.id,
         "<blockquote>Join the channel using the button below.</blockquote>",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text=label, url=url)]
+            [InlineKeyboardButton(text="JOIN", url=url)]
         ]),
         parse_mode="HTML",
     )
