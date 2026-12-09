@@ -171,8 +171,27 @@ async def render_user_screen(bot, user_id: int, chat_id: int, new: bool = False)
                     existing = None
             if existing and existing.get("status") == "active":
                 backup_request_links[channel_id] = existing["invite_link"]
+    target_links: dict[int, str] = {}
+    if targets and (not backups or backups_complete):
+        # _grant_targets prepares/reuses each user's private invite before the
+        # unlocked keyboard is built. Put that URL directly on the JOIN button.
+        for target in targets:
+            channel_id = target["chat_id"]
+            if target.get("public_link"):
+                target_links[channel_id] = target["public_link"]
+                continue
+            existing = await db.get_user_invite(user_id, channel_id)
+            active = (
+                existing and existing["status"] == "active"
+                and (not existing.get("expires_at") or existing["expires_at"] > utcnow())
+            )
+            if active:
+                target_links[channel_id] = existing["invite_link"]
+
     keyboard = strict_user_keyboard(
-        backups, targets, done, backup_link_mode, backup_request_links=backup_request_links
+        backups, targets, done, backup_link_mode,
+        backup_request_links=backup_request_links,
+        target_links=target_links,
     )
     previous = await db.get_user_screen(user_id)
     if previous and not new:
