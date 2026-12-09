@@ -272,7 +272,7 @@ def strict_user_keyboard(
     for channel in backups:
         chat_id = channel["chat_id"]
         if done.get(chat_id):
-            if multiple_backups:
+            if multiple_backups or backup_link_mode == "request":
                 rows.append([button("✦", "pv:se:tick")])
         elif backup_link_mode == "request" and backup_request_links.get(chat_id):
             rows.append([url_button("JOIN", backup_request_links[chat_id])])
