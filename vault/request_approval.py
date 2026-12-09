@@ -24,7 +24,7 @@ setup_router.callback_query.filter(lambda cb: is_owner(cb.from_user.id))
 async def approval_manage(callback: CallbackQuery) -> None:
     channels = await db.list_feature_channels("request_approval")
     if callback.data.endswith("view"):
-        body = "\n".join(f"{c['title']} (<code>{c['chat_id']}</code>)" for c in channels) or "No channels configured here."
+        body = "<blockquote>" + ("\n".join(f"{c['title']} (<code>{c['chat_id']}</code>)" for c in channels) or "No channels configured here.") + "</blockquote>"
         await callback.message.edit_text(
             owner_screen("Request Approval channels", body),
             parse_mode="HTML", reply_markup=back("pv:ra:home"),
@@ -100,7 +100,7 @@ async def process_due_approval(bot, request: dict) -> None:
         template = await db.get_text("approval_welcome")
         text = template.replace("{channel}", channel["title"] if channel else str(channel_id))
         try:
-            await bot.send_message(user_id, text)
+            await bot.send_message(user_id, f"<blockquote>{text}</blockquote>", parse_mode="HTML")
         except Exception as exc:
             # Approval remains successful; DM failure never reverses it.
             await notify_owner(
