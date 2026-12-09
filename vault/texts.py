@@ -89,7 +89,7 @@ def strict_user_screen(context: str, backups: list[dict], targets: list[dict], d
     complete = bool(backups) and all(done.get(c["chat_id"], False) for c in backups)
     if complete:
         lines.append("Access Unlocked ✦")
-    content = escape("\\n\\n".join(lines))
+    content = escape("\n\n".join(lines))
     return f"<blockquote>{content}</blockquote>" if content else "<blockquote>Continue below.</blockquote>"
 
 
