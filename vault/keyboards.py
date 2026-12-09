@@ -265,25 +265,33 @@ def strict_user_keyboard(
     done: dict[int, bool],
     backup_link_mode: str = "direct",
     backup_request_links: dict[int, str] | None = None,
+    target_links: dict[int, str] | None = None,
 ) -> InlineKeyboardMarkup:
     rows = []
     backup_request_links = backup_request_links or {}
-    multiple_backups = len(backups) > 1
-    for channel in backups:
-        chat_id = channel["chat_id"]
-        if done.get(chat_id):
-            if multiple_backups or backup_link_mode == "request":
-                rows.append([button("✦", "pv:se:tick")])
-        elif backup_link_mode == "request" and backup_request_links.get(chat_id):
-            rows.append([url_button("JOIN", backup_request_links[chat_id])])
-        elif channel.get("public_link") and backup_link_mode != "request":
-            rows.append([url_button("JOIN", channel["public_link"])])
-        else:
-            rows.append([button("JOIN", f"pv:se:backup:{chat_id}")])
+    target_links = target_links or {}
     backups_complete = bool(backups) and all(done.get(c["chat_id"], False) for c in backups)
+
+    # Once every Backup condition is satisfied, show only Target links.
+    # Do not leave completed Backup marker rows on the unlocked screen.
+    if not backups_complete:
+        for channel in backups:
+            chat_id = channel["chat_id"]
+            if done.get(chat_id):
+                if len(backups) > 1 or backup_link_mode == "request":
+                    rows.append([button("✦", "pv:se:tick")])
+            elif backup_link_mode == "request" and backup_request_links.get(chat_id):
+                rows.append([url_button("JOIN", backup_request_links[chat_id])])
+            elif channel.get("public_link") and backup_link_mode != "request":
+                rows.append([url_button("JOIN", channel["public_link"])])
+            else:
+                rows.append([button("JOIN", f"pv:se:backup:{chat_id}")])
+
     if targets and (not backups or backups_complete):
         for channel in targets:
-            rows.append([button("JOIN", f"pv:se:target:{channel['chat_id']}")])
+            url = channel.get("public_link") or target_links.get(channel["chat_id"])
+            if url:
+                rows.append([url_button("JOIN", url)])
     return markup(rows)
 
 def feature_add_offer(feature: str, chat_id: int, section: str | None = None) -> InlineKeyboardMarkup:
