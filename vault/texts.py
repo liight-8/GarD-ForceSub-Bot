@@ -27,7 +27,7 @@ def mapping_title(m) -> str:
 
 
 def mapping_details(m, source_title: str | None = None, destination_title: str | None = None) -> str:
-    state = "Paused" if m["paused"] else f"Active · every {m['interval_hours']} hours"
+    state = "Paused" if m["paused"] else f"Active · every {interval_label(m['interval_seconds'])}"
     source = escape(source_title or str(m["source_chat_id"]))
     destination = escape(destination_title or str(m["destination_chat_id"]))
     return (
@@ -47,8 +47,13 @@ def interval_text() -> str:
     )
 
 
-def interval_label(hours: int) -> str:
-    return f"{hours} Hours" if hours in INTERVAL_HOURS else str(hours)
+def interval_label(seconds: int) -> str:
+    if seconds == 60:
+        return "1 Minute"
+    if seconds % 3600 == 0:
+        hours = seconds // 3600
+        return f"{hours} Hours"
+    return f"{seconds} Seconds"
 
 
 def new_post_instructions() -> str:
