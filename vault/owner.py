@@ -40,6 +40,11 @@ TEXT_FEATURES = {
     "strict_entry": ("se", ["strict_context", "strict_welcome", "strict_no_channel"]),
     "request_approval": ("ra", ["approval_welcome", "request_no_channel"]),
 }
+TEXT_MENUS = {
+    "pv:lr:texts": "link_rotate",
+    "pv:se:texts": "strict_entry",
+    "pv:ra:texts": "request_approval",
+}
 
 
 class TextFlow(StatesGroup):
@@ -54,8 +59,18 @@ def _home_keyboard(key: str):
     return getattr(keyboards, key)()
 
 
+async def _show_texts(callback: CallbackQuery, feature: str) -> None:
+    _, keys = TEXT_FEATURES[feature]
+    await callback.message.edit_text(
+        owner_screen("Texts", "Edit, preview or reset the approved texts."),
+        parse_mode="HTML",
+        reply_markup=texts_keyboard(feature, keys),
+    )
+
+
 @router.message(CommandStart())
-async def owner_start(message: Message, bot) -> None:
+async def owner_start(message: Message, bot, state: FSMContext) -> None:
+    await state.clear()
     previous = await db.get_owner_screen(message.from_user.id)
     if previous:
         await safe_delete(bot, previous["chat_id"], previous["message_id"])
@@ -67,6 +82,9 @@ async def owner_start(message: Message, bot) -> None:
 
 
 async def owner_menu(callback: CallbackQuery, state: FSMContext) -> None:
+    # Any navigation away from an in-progress flow cancels that flow. Without
+    # this a stale Edit/Search/Publish state would swallow the next message.
+    await state.clear()
     data = callback.data
     if data == "pv:home":
         text, markup = OWNER_MENU, owner_main_keyboard()
@@ -77,9 +95,12 @@ async def owner_menu(callback: CallbackQuery, state: FSMContext) -> None:
         markup = _home_keyboard(HOMES[key][0])
     elif data.startswith("pv:txt:back:"):
         feature = data.split(":")[-1]
-        short, keys = TEXT_FEATURES.get(feature, (None, []))
-        text = owner_screen("Texts", "Edit, preview or reset the approved texts.")
-        markup = texts_keyboard(feature, keys)
+        if feature not in TEXT_FEATURES:
+            await answer(callback)
+            return
+        await _show_texts(callback, feature)
+        await answer(callback)
+        return
     else:
         return
     with suppress(Exception):
@@ -94,9 +115,18 @@ router.callback_query.register(
 )
 
 
+@router.callback_query(F.data.in_(list(TEXT_MENUS)))
+async def feature_texts(callback: CallbackQuery, state: FSMContext) -> None:
+    await state.clear()
+    feature = TEXT_MENUS[callback.data]
+    await _show_texts(callback, feature)
+    await answer(callback)
+
+
 # Statistics has its own handler; give its home button a simple entry here.
 @router.callback_query(F.data == "pv:st:home")
-async def statistics_home(callback: CallbackQuery) -> None:
+async def statistics_home(callback: CallbackQuery, state: FSMContext) -> None:
+    await state.clear()
     from vault.statistics import show_overview
 
     await show_overview(callback)
@@ -116,9 +146,16 @@ async def text_menu(callback: CallbackQuery, state: FSMContext) -> None:
     if feature not in TEXT_FEATURES or key not in TEXT_FEATURES[feature][1]:
         await answer(callback)
         return
+    if action != "edit":
+        await state.clear()
     if action == "view":
+        value = await db.get_text(key)
         await callback.message.edit_text(
-            owner_screen("Text", f"<b>{key}</b>", "Edit, preview or reset this text."),
+            owner_screen(
+                "Text",
+                f"<b>{key}</b>\n\n<pre>{escape(value)}</pre>",
+                "Edit, preview or reset this text.",
+            ),
             reply_markup=text_editor_keyboard(feature, key), parse_mode="HTML",
         )
     elif action == "edit":
@@ -152,7 +189,8 @@ async def save_text(message: Message, state: FSMContext) -> None:
         return
     data = await state.get_data()
     key = data.get("key")
-    if key not in TEXT_KEYS:
+    feature = data.get("feature")
+    if key not in TEXT_KEYS or feature not in TEXT_FEATURES:
         await state.clear()
         return
     await db.set_text(key, message.text)
@@ -161,5 +199,5 @@ async def save_text(message: Message, state: FSMContext) -> None:
         await message.delete()
     await message.answer(
         owner_screen("Saved", f"<b>{key}</b> updated."),
-        parse_mode="HTML", reply_markup=text_editor_keyboard(data["feature"], key),
+        parse_mode="HTML", reply_markup=text_editor_keyboard(feature, key),
     )

@@ -1,0 +1,67 @@
+"""Regression checks for owner navigation, text editing and channel setup.
+
+These are source-level checks in the same style as test_spec_contract.py: they
+do not require aiogram, a bot token or a database.
+"""
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def source(path: str) -> str:
+    return (ROOT / path).read_text(encoding="utf-8")
+
+
+def test_channel_picker_always_has_an_escape_route():
+    keys = source("vault/keyboards.py")
+    channels = source("vault/channel_setup.py")
+    assert "⬅ Back" in keys
+    assert "channel_picker_cancel" in channels
+    assert "picker_message_id" in channels
+    assert "feature_back(feature)" in channels
+
+
+def test_channel_actions_return_to_their_feature():
+    channels = source("vault/channel_setup.py")
+    for title in ("Done", "Cancelled", "Removed", "Added"):
+        assert f'owner_screen("{title}"' in channels
+    assert channels.count("reply_markup=feature_back(feature)") >= 4
+
+
+def test_text_menus_are_reachable_in_every_feature():
+    owner = source("vault/owner.py")
+    keys = source("vault/keyboards.py")
+    assert '"pv:se:texts": "strict_entry"' in owner
+    assert '"pv:lr:texts": "link_rotate"' in owner
+    assert '"pv:ra:texts": "request_approval"' in owner
+    assert "async def feature_texts" in owner
+    assert "await state.clear()" in owner
+    assert 'button("Texts", "pv:se:texts")' in keys
+    assert 'button("Welcome Text", "pv:ra:texts")' in keys
+    assert 'button("Button Text", "pv:txt:edit:link_rotate:join_button_label")' in keys
+
+
+def test_mapping_screen_exposes_actions_and_a_real_back_target():
+    link = source("vault/link_rotate.py")
+    assert "reply_markup=mapping_keyboard(mapping)" in link
+    assert "reply_markup=interval_grid(" not in link
+    assert 'reply_markup=back("pv:lr:home")' in link
+
+
+def test_statistics_user_list_is_reachable_and_returns_to_statistics():
+    keys = source("vault/keyboards.py")
+    assert '[button("View Users", "pv:st:users:1")]' in keys
+    assert '[button("Back", "pv:st:home")]' in keys
+
+
+def test_broadcast_buttons_keep_the_shape_used_by_delivery():
+    broadcast = source("vault/broadcast.py")
+    assert '{"label": label, "url": url}' in broadcast
+    assert 'isinstance(item, dict)' in broadcast
+    db = source("vault/db.py")
+    assert "user_ids = list(recipients)" in db
+    assert "len(list(recipients))" not in db

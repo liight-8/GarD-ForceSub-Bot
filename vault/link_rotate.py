@@ -12,17 +12,18 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, Message
 
-from config import DEFAULT_JOIN_BUTTON_LABEL, INTERVAL_HOURS
+from config import DEFAULT_JOIN_BUTTON_LABEL, INTERVAL_HOURS, MAX_TRACKED_POSTS
 import vault.db as db
 from domain import as_utc, caption_too_long, compose_caption, is_album_event
 from vault.common import answer, is_owner, notify_owner, safe_delete, touch
 from vault.keyboards import (
     alert_keyboard,
+    back,
     cap_decision_keyboard,
     confirm_keyboard,
     destination_choice_keyboard,
-    interval_grid,
     link_rotate_home_keyboard,
+    mapping_keyboard,
     mappings_keyboard,
     retire_list_keyboard,
 )
@@ -81,7 +82,7 @@ async def show_mapping(callback: CallbackQuery) -> None:
             f"{mapping_details(mapping)}\nLink: {link_state}\nRoute: rotation runs every {interval_label(mapping['interval_hours'])}.",
             "Changing the interval resets the next run to now + interval.",
         ),
-        reply_markup=interval_grid(mapping_id), parse_mode="HTML",
+        reply_markup=mapping_keyboard(mapping), parse_mode="HTML",
     )
     await answer(callback)
 
@@ -146,6 +147,7 @@ async def new_post_start(callback: CallbackQuery, state: FSMContext) -> None:
     if not mappings:
         await answer(callback, "Add a Source and Destination first, with an active invite link.", True)
         return
+    await state.clear()
     await state.set_state(PublishFlow.content)
     await state.update_data(mapping_id=mappings[0]["id"])
     await callback.message.edit_text(
@@ -176,12 +178,20 @@ async def choose_destination(callback: CallbackQuery, state: FSMContext) -> None
     await callback.message.edit_text(
         owner_screen("New Post", new_post_instructions(), "Send one item now."),
         parse_mode="HTML",
+        reply_markup=back("pv:lr:home"),
     )
 
 
 @router.message(StateFilter(PublishFlow.content), F.text | F.photo | F.video | F.document)
 async def receive_content(message: Message, state: FSMContext) -> None:
     await touch(message)
+    if message.text and message.text.startswith("/"):
+        await state.clear()
+        await message.answer(
+            owner_screen("Cancelled", "No post was published."),
+            parse_mode="HTML", reply_markup=link_rotate_home_keyboard(),
+        )
+        return
     if is_album_event(getattr(message, "media_group_id", None)):
         await answer_for_album(message)
         return
@@ -224,6 +234,7 @@ async def answer_for_album(message: Message) -> None:
     await message.answer(
         owner_screen("Albums are not supported", "Send exactly one text, photo, video or document item with an optional caption."),
         parse_mode="HTML",
+        reply_markup=back("pv:lr:home"),
     )
 
 
@@ -256,7 +267,7 @@ async def publish_confirm(callback: CallbackQuery, state: FSMContext, bot) -> No
     data = await state.get_data()
     mapping_id, destination_id = data["mapping_id"], data["destination_id"]
     count = await db.count_tracked(destination_id)
-    if count >= 20:
+    if count >= MAX_TRACKED_POSTS:
         await state.set_state(PublishFlow.retires)
         await callback.message.edit_text(
             cap_warning(count),
@@ -264,7 +275,14 @@ async def publish_confirm(callback: CallbackQuery, state: FSMContext, bot) -> No
         )
         await answer(callback)
         return
-    await _finish_publish(bot, state, data, retire_id=None)
+    if not await _finish_publish(bot, state, data, retire_id=None):
+        await state.clear()
+        await answer(callback, "Publish failed", True)
+        await callback.message.edit_text(
+            owner_screen("Publish failed", "The post could not be published. The existing posts were not changed."),
+            parse_mode="HTML", reply_markup=link_rotate_home_keyboard(),
+        )
+        return
     await answer(callback, "Published")
     await callback.message.edit_text(
         owner_screen("Published", "The post is live and tracked. Its JOIN CHANNEL button will be updated on every rotation."),
@@ -314,7 +332,14 @@ async def retire_confirm_publish(callback: CallbackQuery, state: FSMContext, bot
         return
     await db.mark_post_status(old["id"], old["version"], "retired")
     data["retire_id"] = None
-    await _finish_publish(bot, state, data, retire_id=old["id"])
+    if not await _finish_publish(bot, state, data, retire_id=old["id"]):
+        await state.clear()
+        await answer(callback, "Publish failed", True)
+        await callback.message.edit_text(
+            owner_screen("Publish failed", "The old post was retired, but the new post could not be published."),
+            parse_mode="HTML", reply_markup=link_rotate_home_keyboard(),
+        )
+        return
     await state.clear()
     await answer(callback, "Old post retired; new post published")
     await callback.message.edit_text(
@@ -323,9 +348,16 @@ async def retire_confirm_publish(callback: CallbackQuery, state: FSMContext, bot
     )
 
 
-async def _finish_publish(bot, state: FSMContext, data: dict, retire_id: int | None) -> None:
+async def _finish_publish(bot, state: FSMContext, data: dict, retire_id: int | None) -> bool:
     mapping = await db.get_mapping(data["mapping_id"])
-    if not mapping or not mapping.get("current_active_invite_link"):
+    if not mapping:
+        await notify_owner(
+            bot,
+            "<b>Publish failed</b>\n\nThe mapping no longer exists.",
+            fingerprint=f"publish|mapping|{data['mapping_id']}",
+        )
+        return False
+    if not mapping.get("current_active_invite_link"):
         # Recreate a link when the source was configured before the bot was set.
         from vault.channel_setup import current_bot
 
@@ -345,7 +377,7 @@ async def _finish_publish(bot, state: FSMContext, data: dict, retire_id: int | N
                 f"<b>Publish failed</b>\n\nNo invite link for source <code>{mapping['source_chat_id']}</code>: {type(exc).__name__}",
                 fingerprint=f"publish|link|{mapping['id']}",
             )
-            return
+            return False
     label = await db.get_text("join_button_label") or DEFAULT_JOIN_BUTTON_LABEL
     caption = compose_caption(data["caption"], data["alert_block"])
     sent = await send_copy(
@@ -359,3 +391,4 @@ async def _finish_publish(bot, state: FSMContext, data: dict, retire_id: int | N
         published_at=as_utc(sent.date),
     )
     await state.clear()
+    return True

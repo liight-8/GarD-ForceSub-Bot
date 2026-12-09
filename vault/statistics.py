@@ -79,6 +79,7 @@ async def user_profile(callback: CallbackQuery) -> None:
 
 @router.callback_query(F.data == "pv:st:search")
 async def search_start(callback: CallbackQuery, state: FSMContext) -> None:
+    await state.clear()
     await state.set_state(SearchFlow.query)
     await callback.message.edit_text(
         owner_screen("Search users", "Send a name, @username or numeric ID.", "Type /cancel to abort."),

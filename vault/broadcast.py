@@ -35,6 +35,7 @@ class ComposeFlow(StatesGroup):
 
 @router.callback_query(F.data == "pv:bc:new")
 async def compose_start(callback: CallbackQuery, state: FSMContext) -> None:
+    await state.clear()
     await state.set_state(ComposeFlow.content)
     await callback.message.edit_text(
         owner_screen("New Broadcast", "Send one item: text/photo/video/sticker/document, or a link.", "Inline buttons are added next."),
@@ -46,6 +47,13 @@ async def compose_start(callback: CallbackQuery, state: FSMContext) -> None:
 @router.message(StateFilter(ComposeFlow.content), F.text | F.photo | F.video | F.sticker | F.document)
 async def compose_content(message: Message, state: FSMContext) -> None:
     await touch(message)
+    if message.text and message.text.startswith("/"):
+        await state.clear()
+        await message.answer(
+            owner_screen("Cancelled", "Nothing was sent."),
+            parse_mode="HTML", reply_markup=broadcast_home_keyboard(),
+        )
+        return
     payload = _payload(message)
     if not payload:
         await message.answer("Unsupported item. Send text, photo, video, sticker or document.")
@@ -83,10 +91,12 @@ async def compose_buttons(message: Message, state: FSMContext) -> None:
     if message.text.strip().lower() == "none":
         buttons = []
     else:
-        buttons, error = parse_button_lines(message.text)
+        parsed, error = parse_button_lines(message.text)
         if error:
             await message.answer(error)
             return
+        # Stored as JSON, so normalize the (label, url) pairs to dictionaries.
+        buttons = [{"label": label, "url": url} for label, url in parsed]
     data = await state.get_data()
     with suppress(Exception):
         await message.delete()
@@ -178,9 +188,18 @@ def ist_short(value) -> str:
 def _buttons_markup(buttons: list) -> InlineKeyboardMarkup | None:
     if not buttons:
         return None
-    return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text=b["label"], url=b["url"])] for b in buttons
-    ])
+    rows: list[list[InlineKeyboardButton]] = []
+    for item in buttons:
+        if isinstance(item, dict):
+            label, url = item.get("label"), item.get("url")
+        elif isinstance(item, (list, tuple)) and len(item) >= 2:
+            # Older queued operations stored [label, url] pairs.
+            label, url = item[0], item[1]
+        else:
+            continue
+        if label and url:
+            rows.append([InlineKeyboardButton(text=str(label), url=str(url))])
+    return InlineKeyboardMarkup(inline_keyboard=rows) if rows else None
 
 
 async def send_broadcast_item(bot, user_id: int, content: dict, buttons: list):

@@ -94,6 +94,7 @@ def alert_keyboard() -> InlineKeyboardMarkup:
     return markup([
         [button("Edit", "pv:txt:edit:link_rotate:alert_template"),
          button("Preview", "pv:txt:preview:link_rotate:alert_template")],
+        [button("Button Text", "pv:txt:edit:link_rotate:join_button_label")],
         [button("Reset to Default", "pv:txt:reset:link_rotate:alert_template")],
         [button("Back", "pv:lr:home")],
     ])
@@ -123,6 +124,10 @@ FEATURE_HOME = {
 }
 
 
+def feature_back(feature: str) -> InlineKeyboardMarkup:
+    return back(FEATURE_HOME.get(feature, "pv:home"))
+
+
 def channel_remove_keyboard(feature: str, channels: list[dict]) -> InlineKeyboardMarkup:
     rows = [[button(c["title"] or str(c["chat_id"]), f"pv:ch:remove:{feature}:{c['chat_id']}")] for c in channels]
     rows.append([button("Back", FEATURE_HOME.get(feature, "pv:home"))])
@@ -130,16 +135,19 @@ def channel_remove_keyboard(feature: str, channels: list[dict]) -> InlineKeyboar
 
 
 def channel_picker(request_id: int, label: str = "Choose Channel") -> ReplyKeyboardMarkup:
-    """Telegram channel picker (KeyboardButtonRequestChat)."""
+    """Telegram channel picker (KeyboardButtonRequestChat) with an escape route."""
     return ReplyKeyboardMarkup(
-        keyboard=[[KeyboardButton(
-            text=label,
-            request_chat=KeyboardButtonRequestChat(
-                request_id=request_id,
-                chat_is_channel=True,
-                bot_is_member=True,
-            ),
-        )]],
+        keyboard=[
+            [KeyboardButton(
+                text=label,
+                request_chat=KeyboardButtonRequestChat(
+                    request_id=request_id,
+                    chat_is_channel=True,
+                    bot_is_member=True,
+                ),
+            )],
+            [KeyboardButton(text="⬅ Back")],
+        ],
         resize_keyboard=True,
         one_time_keyboard=True,
     )
@@ -147,7 +155,7 @@ def channel_picker(request_id: int, label: str = "Choose Channel") -> ReplyKeybo
 
 def texts_keyboard(feature: str, keys: list[str]) -> InlineKeyboardMarkup:
     rows = [[button(key.replace("_", " ").title(), f"pv:txt:{feature}:{key}")] for key in keys]
-    rows.append([button("Back", "pv:home")])
+    rows.append([button("Back", FEATURE_HOME.get(feature, "pv:home"))])
     return markup(rows)
 
 
@@ -162,7 +170,7 @@ def text_editor_keyboard(feature: str, key: str) -> InlineKeyboardMarkup:
 def request_approval_home_keyboard() -> InlineKeyboardMarkup:
     return markup([
         [button("Add Channel", "pv:ch:add:request_approval:default"), button("View", "pv:ra:view")],
-        [button("Remove", "pv:ra:remove"), button("Welcome Text", "pv:txt:back:request_approval")],
+        [button("Remove", "pv:ra:remove"), button("Welcome Text", "pv:ra:texts")],
         [button("Back", "pv:home")],
     ])
 
@@ -174,6 +182,7 @@ def statistics_keyboard(page: int, total_pages: int) -> InlineKeyboardMarkup:
     if page < total_pages:
         rows.append([button("Next", f"pv:st:users:{page+1}")])
     rows.extend([
+        [button("View Users", "pv:st:users:1")],
         [button("Search", "pv:st:search"), button("CSV", "pv:st:csv")],
         [button("Back", "pv:home")],
     ])
@@ -189,7 +198,7 @@ def user_rows_keyboard(rows: list[dict], page: int, pages: int = 1) -> InlineKey
         nav.append(button("Next", f"pv:st:users:{page+1}"))
     if nav:
         rows_kb.append(nav)
-    rows_kb.append([button("Back", "pv:home")])
+    rows_kb.append([button("Back", "pv:st:home")])
     return markup(rows_kb)
 
 
@@ -231,9 +240,13 @@ def strict_user_keyboard(backups: list[dict], targets: list[dict], done: dict[in
     return markup(rows)
 
 
-def feature_add_offer(feature: str, chat_id: int) -> InlineKeyboardMarkup:
-    return markup([[button("Add to feature", f"pv:ch:offer:{feature}:{chat_id}"), button("Ignore", "pv:ch:ignore")]])
+def feature_add_offer(feature: str, chat_id: int, section: str | None = None) -> InlineKeyboardMarkup:
+    data = f"pv:ch:offer:{feature}:{section}:{chat_id}" if section else f"pv:ch:offer:{feature}:{chat_id}"
+    return markup([[button("Add to feature", data), button("Ignore", "pv:ch:ignore")]])
 
 
 def remove_confirm_keyboard(feature: str, chat_id: int) -> InlineKeyboardMarkup:
-    return confirm_keyboard(f"pv:ch:remove_confirm:{feature}:{chat_id}", "pv:home")
+    return confirm_keyboard(
+        f"pv:ch:remove_confirm:{feature}:{chat_id}",
+        FEATURE_HOME.get(feature, "pv:home"),
+    )

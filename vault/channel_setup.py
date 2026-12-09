@@ -14,11 +14,12 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import ChatMemberUpdated, CallbackQuery, Message
 
 import vault.db as db
-from vault.common import answer, is_owner, notify_owner
+from vault.common import answer, is_owner, notify_owner, safe_delete
 from vault.keyboards import (
     channel_picker,
     confirm_keyboard,
     feature_add_offer,
+    feature_back,
     remove_confirm_keyboard,
 )
 from vault.texts import channel_notification, owner_screen
@@ -87,51 +88,90 @@ async def check_channel(bot, chat_id: int, feature: str, section: str) -> tuple[
 @router.callback_query(F.data.startswith("pv:ch:add:"))
 async def channel_add_start(callback: CallbackQuery, state: FSMContext) -> None:
     _, _, _, feature, section = callback.data.split(":", 4)
+    await state.clear()
     await state.set_state(ChannelFlow.waiting_for_picker)
     await state.update_data(feature=feature, section=section)
     request_id = randint(1, 2_000_000_000)
     await state.update_data(request_id=request_id)
     with suppress(Exception):
         await callback.message.delete()
-    await callback.message.answer(
+    sent = await callback.message.answer(
         owner_screen("Choose a channel", "Select the channel with Telegram's picker. Only rights required by this feature are checked."),
         parse_mode="HTML",
         reply_markup=channel_picker(request_id),
     )
+    await state.update_data(picker_message_id=sent.message_id)
     await answer(callback)
+
+
+@router.message(
+    StateFilter(ChannelFlow.waiting_for_picker),
+    F.text.in_(["⬅ Back", "Back", "Cancel", "/cancel"]),
+)
+async def channel_picker_cancel(message: Message, state: FSMContext, bot) -> None:
+    """The picker is a reply keyboard, so it needs its own escape button."""
+    data = await state.get_data()
+    feature = data.get("feature", "link_rotate")
+    await state.clear()
+    with suppress(Exception):
+        await message.delete()
+    await safe_delete(bot, message.chat.id, data.get("picker_message_id"))
+    await message.answer(
+        owner_screen("Cancelled", "No channel was added."),
+        parse_mode="HTML",
+        reply_markup=feature_back(feature),
+    )
 
 
 @router.message(F.chat_shared, StateFilter(ChannelFlow.waiting_for_picker))
 async def channel_shared(message: Message, state: FSMContext, bot) -> None:
-    from contextlib import suppress
-
     data = await state.get_data()
+    feature, section = data.get("feature", "link_rotate"), data.get("section", "default")
     if message.chat_shared.request_id != data.get("request_id"):
-        await message.answer("That picker request expired. Press Add Channel again.")
+        await state.clear()
+        with suppress(Exception):
+            await message.delete()
+        await safe_delete(bot, message.chat.id, data.get("picker_message_id"))
+        await message.answer(
+            owner_screen("Picker expired", "That picker request expired. Press Add Channel again."),
+            parse_mode="HTML",
+            reply_markup=feature_back(feature),
+        )
         return
-    feature, section = data["feature"], data["section"]
     try:
         info, result = await check_channel(bot, message.chat_shared.chat_id, feature, section)
     except Exception as exc:
         log.warning("Channel picker verification failed: %s", exc)
-        await message.answer(owner_screen("Channel check failed", "Telegram could not verify that channel. Try again.", "Only the owner sees this message."), parse_mode="HTML")
         await state.clear()
+        with suppress(Exception):
+            await message.delete()
+        await safe_delete(bot, message.chat.id, data.get("picker_message_id"))
+        await message.answer(
+            owner_screen("Channel check failed", "Telegram could not verify that channel. Try again.", "Only the owner sees this message."),
+            parse_mode="HTML",
+            reply_markup=feature_back(feature),
+        )
         return
     if result["missing"]:
         await state.clear()
-        await notify_owner(
-            bot,
+        with suppress(Exception):
+            await message.delete()
+        await safe_delete(bot, message.chat.id, data.get("picker_message_id"))
+        await message.answer(
             owner_screen(
                 "Channel not added",
                 f"Missing permission(s): {', '.join(result['missing'])} in {info['title']} (<code>{info['chat_id']}</code>).",
                 "Grant only the missing rights, then try again.",
             ),
+            parse_mode="HTML",
+            reply_markup=feature_back(feature),
         )
         return
     await state.set_state(ChannelFlow.waiting_for_confirm)
     await state.update_data(pending=info)
     with suppress(Exception):
         await message.delete()
+    await safe_delete(bot, message.chat.id, data.get("picker_message_id"))
     await message.answer(
         owner_screen("Add channel?", f"{info['title']} (<code>{info['chat_id']}</code>) → <b>{feature}</b> / {section}.", "Confirm to add it to this feature only."),
         parse_mode="HTML",
@@ -141,11 +181,10 @@ async def channel_shared(message: Message, state: FSMContext, bot) -> None:
 
 @router.callback_query(F.data == "pv:ch:confirm", StateFilter(ChannelFlow.waiting_for_confirm))
 async def channel_confirm(callback: CallbackQuery, state: FSMContext) -> None:
-    from contextlib import suppress
-
     data = await state.get_data()
     info = data.get("pending")
-    feature, section = data["feature"], data["section"]
+    feature = data.get("feature", "link_rotate")
+    section = data.get("section", "default")
     if not info:
         await state.clear()
         await answer(callback, "Session expired.")
@@ -161,16 +200,27 @@ async def channel_confirm(callback: CallbackQuery, state: FSMContext) -> None:
     with suppress(Exception):
         await callback.message.delete()
     text = "Channel added to this feature." if added else "Channel is already in this feature."
-    await callback.message.answer(owner_screen("Done", text), parse_mode="HTML")
+    await callback.message.answer(
+        owner_screen("Done", text),
+        parse_mode="HTML",
+        reply_markup=feature_back(feature),
+    )
     await answer(callback, "Channel added")
 
 
-@router.callback_query(F.data == "pv:ch:cancel", StateFilter(ChannelFlow.waiting_for_confirm))
-async def channel_cancel(callback: CallbackQuery, state: FSMContext) -> None:
+@router.callback_query(F.data == "pv:ch:cancel")
+async def channel_cancel(callback: CallbackQuery, state: FSMContext, bot) -> None:
+    data = await state.get_data()
+    feature = data.get("feature", "link_rotate")
     await state.clear()
     with suppress(Exception):
         await callback.message.delete()
-    await callback.message.answer(owner_screen("Cancelled", "Nothing was added."), parse_mode="HTML")
+    await safe_delete(bot, callback.message.chat.id, data.get("picker_message_id"))
+    await callback.message.answer(
+        owner_screen("Cancelled", "Nothing was added."),
+        parse_mode="HTML",
+        reply_markup=feature_back(feature),
+    )
     await answer(callback)
 
 
@@ -232,8 +282,6 @@ async def channel_remove_ask(callback: CallbackQuery) -> None:
 
 @router.callback_query(F.data.startswith("pv:ch:remove_confirm:"))
 async def channel_remove_confirm(callback: CallbackQuery, bot) -> None:
-    from contextlib import suppress
-
     _, _, _, feature, chat_id = callback.data.split(":", 4)
     chat_id = int(chat_id)
     await db.remove_feature_channel(feature, chat_id)
@@ -245,36 +293,64 @@ async def channel_remove_confirm(callback: CallbackQuery, bot) -> None:
         }))
     with suppress(Exception):
         await callback.message.delete()
-    await callback.message.answer(owner_screen("Removed", "The channel was removed from this feature."), parse_mode="HTML")
+    await callback.message.answer(
+        owner_screen("Removed", "The channel was removed from this feature."),
+        parse_mode="HTML",
+        reply_markup=feature_back(feature),
+    )
     await answer(callback, "Removed")
 
 
 @router.callback_query(F.data.startswith("pv:ch:offer:"))
 async def channel_offer_ask(callback: CallbackQuery) -> None:
-    _, _, _, feature, chat_id = callback.data.split(":", 4)
+    parts = callback.data.split(":")
+    feature = parts[3]
+    section = parts[4] if len(parts) == 6 else None
+    chat_id = parts[-1]
+    section_line = f" / {section}" if section else ""
+    confirm_data = (
+        f"pv:ch:offer_confirm:{feature}:{section}:{chat_id}"
+        if section else f"pv:ch:offer_confirm:{feature}:{chat_id}"
+    )
     await callback.message.edit_text(
-        owner_screen("Add to feature?", f"Add channel <code>{chat_id}</code> to <b>{feature}</b>?"),
+        owner_screen("Add to feature?", f"Add channel <code>{chat_id}</code> to <b>{feature}</b>{section_line}?"),
         parse_mode="HTML",
-        reply_markup=confirm_keyboard(f"pv:ch:offer_confirm:{feature}:{chat_id}", "pv:ch:ignore"),
+        reply_markup=confirm_keyboard(confirm_data, "pv:ch:ignore"),
     )
     await answer(callback)
 
 
 @router.callback_query(F.data.startswith("pv:ch:offer_confirm:"))
 async def channel_offer_confirm(callback: CallbackQuery, bot) -> None:
-    _, _, _, feature, chat_id = callback.data.split(":", 4)
-    chat_id = int(chat_id)
-    section = "source" if feature == "link_rotate" else ("backup" if feature == "strict_entry" else "default")
+    parts = callback.data.split(":")
+    feature = parts[3]
+    section = parts[4] if len(parts) == 6 else None
+    chat_id = int(parts[-1])
+    if not section:
+        section = "source" if feature == "link_rotate" else ("backup" if feature == "strict_entry" else "default")
     try:
         info, result = await check_channel(bot, chat_id, feature, section)
         if result["missing"]:
-            await answer(callback, "Missing required permissions: " + ", ".join(result["missing"]), True)
+            await callback.message.edit_text(
+                owner_screen(
+                    "Not added",
+                    f"Missing permission(s): {', '.join(result['missing'])} in {info['title']} (<code>{chat_id}</code>).",
+                ),
+                parse_mode="HTML",
+                reply_markup=feature_back(feature),
+            )
+            await answer(callback, "Missing required permissions", True)
             return
         await db.upsert_channel(chat_id, info["title"], info["username"], info["public_link"],
                                 info["chat_type"], info["rights"]["is_admin"], info["rights"])
         await db.add_feature_channel(feature, chat_id, section)
         if feature == "link_rotate":
             await _link_rotate_mapping_setup(chat_id, section)
+        await callback.message.edit_text(
+            owner_screen("Added", f"The channel was added to <b>{feature}</b> / {section}."),
+            parse_mode="HTML",
+            reply_markup=feature_back(feature),
+        )
         await answer(callback, "Added")
     except Exception as exc:
         log.warning("Add-to-feature failed: %s", exc)
@@ -317,18 +393,18 @@ async def bot_membership_changed(update: ChatMemberUpdated, bot) -> None:
     elif not admined:
         # Admin rights lost: every feature association depending on admin rights
         # is disabled; other associations stay only if their rights still hold.
-        affected = []
+        affected: list[tuple[str, str]] = []
         for feature, section in [(r["feature"], r["section"]) for r in await db.fetch(
             "SELECT feature, section FROM pv_feature_channels WHERE channel_id = $1", chat.id
         )]:
             if missing_rights(feature, section, info["rights"]):
                 await db.remove_feature_channel(feature, chat.id, section)
-                affected.append(f"{feature}/{section}")
-        reason = "Bot lost admin rights." + (f" Disabled: {', '.join(affected)}." if affected else "")
-        markup = feature_add_offer("link_rotate", chat.id) if affected else None
+                affected.append((feature, section))
+        reason = "Bot lost admin rights." + (f" Disabled: {', '.join(f'{f}/{s}' for f, s in affected)}." if affected else "")
+        markup = feature_add_offer(affected[0][0], chat.id, affected[0][1]) if affected else None
     else:
         reason = "Bot was added or promoted. No feature was changed automatically."
-        markup = feature_add_offer("link_rotate", chat.id)
+        markup = feature_add_offer("link_rotate", chat.id, "source")
 
     link = None
     if admined and info["chat_type"] == "private":

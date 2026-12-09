@@ -926,6 +926,7 @@ async def due_approvals(limit: int = 20) -> list[dict]:
 async def create_broadcast(operation_id: str, content: dict, buttons: list, recipients: Iterable[int]) -> dict:
     import json
 
+    user_ids = list(recipients)
     async with _require_pool().acquire() as conn:
         async with conn.transaction():
             await conn.execute(
@@ -937,9 +938,8 @@ async def create_broadcast(operation_id: str, content: dict, buttons: list, reci
                 operation_id,
                 json.dumps(content),
                 json.dumps(buttons),
-                len(list(recipients)),
+                len(user_ids),
             )
-            user_ids = list(recipients)
             if user_ids:
                 await conn.executemany(
                     """
