@@ -599,12 +599,24 @@ async def _finish_replace_existing(bot, state: FSMContext, data: dict) -> bool:
             mapping["current_active_invite_link"], label, data.get("entities") or [],
             data.get("caption") or "", data.get("alert_block"),
         )
-        committed = await db.replace_post_content(
-            latest["id"], latest["version"], sent.message_id, data["content"],
-            data["content"]["type"], data["caption"], data.get("entities") or [],
-            data["alert_block"], data.get("alert_event_at") or as_utc(sent.date),
-            as_utc(sent.date),
-        )
+        try:
+            committed = await db.replace_post_content(
+                latest["id"], latest["version"], sent.message_id, data["content"],
+                data["content"]["type"], data["caption"], data.get("entities") or [],
+                data["alert_block"], data.get("alert_event_at") or as_utc(sent.date),
+                as_utc(sent.date),
+            )
+        except Exception as exc:
+            with suppress(Exception):
+                await safe_delete(bot, latest["destination_chat_id"], sent.message_id)
+            log.exception("Manual replacement commit failed for post %s", latest["id"])
+            await notify_owner(
+                bot,
+                f"<b>Replace failed</b>\n\nPost #{latest['id']}: database commit failed ({type(exc).__name__}). "
+                "The newly sent copy was removed; the previous post remains active.",
+                fingerprint=f"postreplace|commit|{latest['id']}|{type(exc).__name__}",
+            )
+            return False
         if not committed:
             with suppress(Exception):
                 await safe_delete(bot, latest["destination_chat_id"], sent.message_id)
