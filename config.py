@@ -87,7 +87,7 @@ DEFAULT_ALERT_TEMPLATE = (
 )
 DEFAULT_JOIN_BUTTON_LABEL = "JOIN CHANNEL"
 DEFAULT_CONTEXT_TEXT = (
-    "Complete the steps below to continue. Join every Backup channel, then press CHECK."
+    "Join every Backup channel to unlock the Target channels."
 )
 DEFAULT_WELCOME_TEXT = "Done. Welcome — your Target links are ready below."
 DEFAULT_NO_CHANNEL_TEXT = "Nothing is configured yet. Please try again later."
