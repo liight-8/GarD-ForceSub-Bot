@@ -68,7 +68,7 @@ def mappings_keyboard(mappings: list[dict]) -> InlineKeyboardMarkup:
     return markup(rows)
 
 
-_INTERVAL_ROWS = [(4, "4 Hours"), (6, "6 Hours"), (8, "8 Hours"), (10, "10 Hours"), (12, "12 Hours"), (24, "24 Hours")]
+_INTERVAL_ROWS = [(60, "1m"), (7200, "2h"), (14400, "4h"), (21600, "6h"), (28800, "8h"), (36000, "10h"), (43200, "12h"), (86400, "24h")]
 
 
 def mapping_keyboard(m: dict) -> InlineKeyboardMarkup:
@@ -81,13 +81,14 @@ def mapping_keyboard(m: dict) -> InlineKeyboardMarkup:
 
 
 def global_interval_keyboard(current: int) -> InlineKeyboardMarkup:
-    labels = {2: "2h", 4: "4h", 6: "6h", 8: "8h", 10: "10h", 12: "12h", 24: "24h"}
-    values = [2, 4, 6, 8, 10, 12, 24]
+    labels = {60: "1m", 7200: "2h", 14400: "4h", 21600: "6h",
+              28800: "8h", 36000: "10h", 43200: "12h", 86400: "24h"}
+    values = [60, 7200, 14400, 21600, 28800, 36000, 43200, 86400]
     rows = []
     for index in range(0, len(values), 4):
         rows.append([
-            button(labels[hours] + (" ✓" if hours == current else ""), f"pv:lr:global_int:{hours}")
-            for hours in values[index:index + 4]
+            button(labels[seconds] + (" ✓" if seconds == current else ""), f"pv:lr:global_int:{seconds}")
+            for seconds in values[index:index + 4]
         ])
     rows.append([button("Back", "pv:lr:home")])
     return markup(rows)
@@ -132,8 +133,8 @@ def existing_posts_keyboard(posts: list[dict], mapping_id: int) -> InlineKeyboar
 
 
 def interval_grid(mapping_id: int) -> InlineKeyboardMarkup:
-    rows = [[button(label, f"pv:lr:int:{mapping_id}:{hours}") for hours, label in _INTERVAL_ROWS[:3]],
-            [button(label, f"pv:lr:int:{mapping_id}:{hours}") for hours, label in _INTERVAL_ROWS[3:]]]
+    rows = [[button(label, f"pv:lr:int:{mapping_id}:{seconds}") for seconds, label in _INTERVAL_ROWS[:4]],
+            [button(label, f"pv:lr:int:{mapping_id}:{seconds}") for seconds, label in _INTERVAL_ROWS[4:]]]
     rows.append([button("Back", f"pv:lr:map:{mapping_id}")])
     return markup(rows)
 
