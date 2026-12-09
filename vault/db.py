@@ -476,7 +476,7 @@ async def create_post(
         INSERT INTO pv_link_posts(mapping_id, destination_chat_id, active_message_id, content,
             media_type, owner_caption, entities, alert_block, alert_uploaded_at,
             published_at, next_refresh_at)
-        VALUES ($1,$2,$3,$4::jsonb,$5,$6,$7::jsonb,$8,$9,COALESCE($10, NOW()),
+        VALUES ($1,$2,$3,$4::jsonb,$5,$6,$7::jsonb,$8,$9,COALESCE($10::timestamptz, NOW()),
                 COALESCE($10, NOW()) + (47 * INTERVAL '1 hour'))
         RETURNING *
         """,
@@ -506,8 +506,8 @@ async def replace_post_content(
         UPDATE pv_link_posts
         SET active_message_id = $3, content = $4::jsonb, media_type = $5,
             owner_caption = $6, entities = $7::jsonb, alert_block = $8,
-            alert_uploaded_at = $9, published_at = $10,
-            next_refresh_at = $10 + (47 * INTERVAL '1 hour'),
+            alert_uploaded_at = $9::timestamptz, published_at = $10::timestamptz,
+            next_refresh_at = $10::timestamptz + (47 * INTERVAL '1 hour'),
             status = 'active', version = version + 1, updated_at = NOW()
         WHERE id = $1 AND version = $2 AND status IN ('active', 'legacy')
         """,
@@ -580,11 +580,11 @@ async def due_posts(limit: int = 20) -> list[dict]:
 
 
 async def open_alert_job(mapping_id: int, event_at) -> dict:
-    """One pending/running job per mapping/window; extra posts only update time."""
+    """One pending/running job per mapping; repost one minute after latest upload."""
     row = await fetchrow(
         """
         INSERT INTO pv_alert_jobs(mapping_id, first_event_at, latest_event_at, due_at)
-        VALUES ($1, $2::timestamptz, $2::timestamptz, $2::timestamptz + INTERVAL '10 minutes')
+        VALUES ($1, $2::timestamptz, $2::timestamptz, $2::timestamptz + INTERVAL '1 minute')
         ON CONFLICT (mapping_id) WHERE status IN ('pending', 'running')
         DO UPDATE SET latest_event_at = EXCLUDED.latest_event_at,
             due_at = EXCLUDED.due_at, version = pv_alert_jobs.version + 1,
