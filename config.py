@@ -89,6 +89,7 @@ DEFAULT_JOIN_BUTTON_LABEL = "JOIN CHANNEL"
 DEFAULT_CONTEXT_TEXT = (
     "Join every Backup channel to unlock the Target channels."
 )
+DEFAULT_TARGET_CONTEXT_TEXT = "Join the Target channel using the button below."
 DEFAULT_WELCOME_TEXT = "Done. Welcome — your Target links are ready below."
 DEFAULT_NO_CHANNEL_TEXT = "Nothing is configured yet. Please try again later."
 
