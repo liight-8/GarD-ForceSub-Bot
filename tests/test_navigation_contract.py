@@ -287,3 +287,15 @@ def test_reupload_picker_uses_content_not_telegram_message_id_as_label():
     assert "def _reupload_post_label(" in keys
     assert "owner_caption" in keys and "media_type" in keys
     assert "Only include routes that are still fully configured" in link
+
+
+
+def test_manual_content_replacement_preserves_source_upload_alert_timestamp():
+    link = source("vault/link_rotate.py")
+    start = link.index("async def _finish_replace_existing")
+    end = link.index("async def _finish_publish", start)
+    replacement = link[start:end]
+    assert 'source_alert_block = latest.get("alert_block")' in replacement
+    assert 'source_uploaded_at = latest.get("alert_uploaded_at")' in replacement
+    assert 'source_alert_block, source_uploaded_at,' in replacement
+    assert 'data.get("alert_event_at") or as_utc(sent.date)' not in replacement
