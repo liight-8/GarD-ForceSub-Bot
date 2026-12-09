@@ -6,6 +6,7 @@ from html import escape
 
 from config import (
     DEFAULT_ALERT_TEMPLATE,
+    DEFAULT_CONTEXT_TEXT,
     INTERVAL_HOURS,
     MAX_TRACKED_POSTS,
 )
@@ -87,12 +88,16 @@ def retire_confirm(old_message_id: int) -> str:
 def strict_user_screen(context: str, backups: list[dict], targets: list[dict], done: dict[int, bool]) -> str:
     # With Target-only configuration, show no Backup instructions at all.
     if not backups:
-        return "\\u2063"
+        return "\u2063"
+    # Replace the old built-in CHECK instruction without touching owner-customised text.
+    legacy_default = "Complete the steps below to continue. Join every Backup channel, then press CHECK."
+    if context.strip() == legacy_default:
+        context = DEFAULT_CONTEXT_TEXT
     lines = [context.strip()] if context and context.strip() else []
     complete = all(done.get(c["chat_id"], False) for c in backups)
     if complete:
         lines.append("Access Unlocked ✦")
-    content = escape("\\n\\n".join(lines))
+    content = escape("\n\n".join(lines))
     return f"<blockquote>{content}</blockquote>" if content else "<blockquote>Join every Backup channel to continue.</blockquote>"
 
 
