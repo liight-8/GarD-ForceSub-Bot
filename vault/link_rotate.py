@@ -332,7 +332,7 @@ async def choose_publish_mapping(callback: CallbackQuery, state: FSMContext) -> 
     await state.update_data(mapping_id=mapping_id, destination_id=mapping["destination_chat_id"])
     destination = await db.get_channel(mapping["destination_chat_id"])
     await callback.message.edit_text(
-        owner_screen("Post", f"Destination: <b>{escape(str((destination or {}).get('title') or mapping['destination_chat_id']))}</b>\n\nChoose whether to publish a new post or replace one already published in this channel."),
+        owner_screen("Post", f"Destination: <b>{escape(str((destination or {}).get('title') or mapping['destination_chat_id']))}</b>\n\nChoose an action: publish a New Post or delete a previously released post. The Delete action will not remove channel mappings or invite-link settings."),
         parse_mode="HTML",
         reply_markup=publish_action_keyboard(mapping_id),
     )
