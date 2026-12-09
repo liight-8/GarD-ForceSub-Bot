@@ -252,14 +252,16 @@ def strict_user_keyboard(backups: list[dict], targets: list[dict], done: dict[in
     rows = []
     for channel in backups:
         chat_id = channel["chat_id"]
-        rows.append([button(
-            ("✓ Done" if done.get(chat_id) else channel["title"] or str(chat_id)),
-            "pv:se:tick" if done.get(chat_id) else f"pv:se:info:{chat_id}",
-        )])
-    rows.append([button("CHECK", "pv:se:check")])
-    for channel in targets:
-        if not backups or all(done.get(c["chat_id"], True) for c in backups):
-            rows.append([button(channel["title"] or str(channel["chat_id"]), f"pv:se:target:{channel['chat_id']}")])
+        if done.get(chat_id):
+            rows.append([button("✦", "pv:se:tick")])
+        elif channel.get("public_link"):
+            rows.append([url_button("JOIN", channel["public_link"])])
+        else:
+            rows.append([button("JOIN", f"pv:se:backup:{chat_id}")])
+    backups_complete = bool(backups) and all(done.get(c["chat_id"], False) for c in backups)
+    if targets and (not backups or backups_complete):
+        for channel in targets:
+            rows.append([button("JOIN", f"pv:se:target:{channel['chat_id']}")])
     return markup(rows)
 
 
