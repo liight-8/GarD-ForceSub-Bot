@@ -72,10 +72,10 @@ _INTERVAL_ROWS = [(4, "4 Hours"), (6, "6 Hours"), (8, "8 Hours"), (10, "10 Hours
 
 
 def mapping_keyboard(m: dict) -> InlineKeyboardMarkup:
-    rows = [
+    rows = [[
         button("Start" if m["paused"] else "Pause", f"pv:lr:pause:{m['id']}:{0 if m['paused'] else 1}"),
         button("Rotate Now", f"pv:lr:rotate:{m['id']}"),
-    ])
+    ]]
     rows.append([button("Back", "pv:lr:mappings")])
     return markup(rows)
 
