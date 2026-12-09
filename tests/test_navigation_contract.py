@@ -86,3 +86,10 @@ def test_destination_add_creates_mapping_and_independent_initial_links():
     assert 'await _ensure_source_link(source["chat_id"])' in channels
     assert 'WHERE id = $1 AND current_active_invite_link IS NULL' in channels
     assert "($3::integer * INTERVAL '1 hour')" in db
+
+
+
+def test_mappings_screen_repairs_saved_source_destination_pairs():
+    link = source("vault/link_rotate.py")
+    assert "await _link_rotate_mapping_setup(source[\"chat_id\"], \"source\")" in link
+    assert "repairs channels that were saved before a previous" in link
