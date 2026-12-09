@@ -71,6 +71,25 @@ def compose_caption(owner_caption: str, alert_block: str | None) -> str:
     return owner_caption + separator + alert_block
 
 
+def caption_entities_with_alert(owner_caption: str, alert_block: str | None, raw_entities=None) -> list[dict]:
+    """Preserve original Telegram entities and quote only the appended alert block.
+
+    Telegram entity offsets and lengths use UTF-16 code units, not Python
+    character indexes, so this helper handles emoji and other astral symbols.
+    """
+    entities = list(raw_entities or [])
+    if not alert_block:
+        return entities
+    owner_caption = owner_caption or ""
+    alert_block = alert_block.strip()
+    separator = "" if not owner_caption or owner_caption.endswith("\\n") else "\\n\\n"
+    offset_text = owner_caption + separator
+    offset = len(offset_text.encode("utf-16-le")) // 2
+    length = len(alert_block.encode("utf-16-le")) // 2
+    entities.append({"type": "blockquote", "offset": offset, "length": length})
+    return entities
+
+
 def caption_too_long(caption: str, media_type: str) -> bool:
     limit = MEDIA_CAPTION_LIMIT if media_type != "text" else TEXT_MESSAGE_LIMIT
     return len(caption or "") > limit
