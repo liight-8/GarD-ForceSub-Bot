@@ -69,8 +69,23 @@ async def show_mappings(callback: CallbackQuery) -> None:
 
     for source in await db.list_feature_channels("link_rotate", "source"):
         await _link_rotate_mapping_setup(source["chat_id"], "source")
-    mappings = await db.list_mappings()
-    body = "\n".join(f"#{m['id']}: {m['source_chat_id']} → {m['destination_chat_id']}" for m in mappings) or "No mappings yet. Add a Source and a Destination first."
+    all_mappings = await db.list_mappings()
+    mappings = [
+        m for m in all_mappings
+        if await db.is_feature_channel("link_rotate", m["source_chat_id"], "source")
+        and await db.is_feature_channel("link_rotate", m["destination_chat_id"], "destination")
+    ]
+    lines = []
+    for m in mappings:
+        source = await db.get_channel(m["source_chat_id"])
+        destination = await db.get_channel(m["destination_chat_id"])
+        source_name = escape(str(source.get("title") if source else m["source_chat_id"]))
+        destination_name = escape(str(destination.get("title") if destination else m["destination_chat_id"]))
+        lines.append(
+            f"<blockquote>Track {m['id']}\nSource: {source_name} (<code>{m['source_chat_id']}</code>)\n"
+            f"Destination: {destination_name} (<code>{m['destination_chat_id']}</code>)</blockquote>"
+        )
+    body = "\n".join(lines) or "No active mappings. Add a Source and a Destination first."
     await callback.message.edit_text(
         owner_screen("Mappings", body, "Each mapping keeps its own link, interval and schedule."),
         reply_markup=mappings_keyboard(mappings), parse_mode="HTML",
@@ -148,11 +163,23 @@ async def show_mapping(callback: CallbackQuery) -> None:
     if not mapping:
         await answer(callback, "Mapping not found.")
         return
-    link_state = "link active" if mapping.get("current_active_invite_link") else "no active link"
+    source = await db.get_channel(mapping["source_chat_id"])
+    destination = await db.get_channel(mapping["destination_chat_id"])
+    source_active = await db.is_feature_channel("link_rotate", mapping["source_chat_id"], "source")
+    destination_active = await db.is_feature_channel("link_rotate", mapping["destination_chat_id"], "destination")
+    if not source_active or not destination_active:
+        await answer(callback, "This track is detached because a channel was removed.", True)
+        return
+    link_state = "Active" if mapping.get("current_active_invite_link") else "Unavailable"
+    details = mapping_details(
+        mapping,
+        source.get("title") if source else None,
+        destination.get("title") if destination else None,
+    )
     await callback.message.edit_text(
         owner_screen(
             mapping_title(mapping),
-            f"{mapping_details(mapping)}\nLink: {link_state}\nRoute: rotation runs every {interval_label(mapping['interval_hours'])}.",
+            f"{details}\n<blockquote>Link: {link_state}\nRoute: every {interval_label(mapping['interval_hours'])}.</blockquote>",
             "Changing the interval resets the next run to now + interval.",
         ),
         reply_markup=mapping_keyboard(mapping), parse_mode="HTML",
