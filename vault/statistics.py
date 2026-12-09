@@ -32,12 +32,14 @@ async def show_overview(callback: CallbackQuery) -> None:
     counts = await db.overview(OWNER_IDS)
     text = owner_screen(
         "Statistics",
+        "<blockquote>"
         f"Total Users: {counts.get('total', 0)}\n"
         f"Active Users: {counts.get('active', 0)}\n"
         f"Blocked Users: {counts.get('blocked', 0)}\n"
         f"New Users Today (IST): {counts.get('new_today', 0)}\n\n"
         "Active = activity in the last 30 days. The owner is excluded. "
-        "Blocked status is the latest known delivery state, not instant.",
+        "Blocked status is the latest known delivery state, not instant."
+        "</blockquote>",
         "Only users who pressed /start are counted.",
     )
     await callback.message.edit_text(text, parse_mode="HTML", reply_markup=statistics_keyboard(1, 1))
@@ -66,11 +68,13 @@ async def user_profile(callback: CallbackQuery) -> None:
     await callback.message.edit_text(
         owner_screen(
             "User profile",
+            "<blockquote>"
             f"ID: <code>{row['user_id']}</code>\n"
             f"Name: {row['first_name'] or '-'}\n"
             f"Username: @{row['username'] or '-'}\n"
             f"Joined: {ist_date_string(row['join_date'])} IST\n"
-            f"Status: {'blocked' if row['blocked'] else 'active'}",
+            f"Status: {'blocked' if row['blocked'] else 'active'}"
+            "</blockquote>",
         ),
         parse_mode="HTML", reply_markup=profile_keyboard(int(user_id), int(page)),
     )
