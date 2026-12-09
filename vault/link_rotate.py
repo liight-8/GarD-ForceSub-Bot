@@ -23,6 +23,8 @@ from vault.keyboards import (
     confirm_keyboard,
     destination_choice_keyboard,
     link_rotate_home_keyboard,
+    link_rotate_channels_keyboard,
+    link_rotate_channel_list_keyboard,
     mapping_keyboard,
     mappings_keyboard,
     retire_list_keyboard,
@@ -64,6 +66,68 @@ async def show_mappings(callback: CallbackQuery) -> None:
     await callback.message.edit_text(
         owner_screen("Mappings", body, "Each mapping keeps its own link, interval and schedule."),
         reply_markup=mappings_keyboard(mappings), parse_mode="HTML",
+    )
+    await answer(callback)
+
+
+@router.callback_query(F.data == "pv:lr:channels")
+async def show_link_rotate_channels(callback: CallbackQuery) -> None:
+    sources = await db.list_feature_channels("link_rotate", "source")
+    destinations = await db.list_feature_channels("link_rotate", "destination")
+    await callback.message.edit_text(
+        owner_screen(
+            "Link Rotate Channels",
+            f"Sources: <b>{len(sources)}</b>\nDestinations: <b>{len(destinations)}</b>",
+            "Open either list to view channel names and IDs, or remove a channel.",
+        ),
+        reply_markup=link_rotate_channels_keyboard(len(sources), len(destinations)),
+        parse_mode="HTML",
+    )
+    await answer(callback)
+
+
+@router.callback_query(F.data.in_({"pv:lr:channels:source", "pv:lr:channels:destination"}))
+async def show_link_rotate_channel_list(callback: CallbackQuery) -> None:
+    section = callback.data.rsplit(":", 1)[1]
+    channels = await db.list_feature_channels("link_rotate", section)
+    title = "Source Channels" if section == "source" else "Destination Channels"
+    lines = [
+        f"• {channel.get('title') or channel['chat_id']} — <code>{channel['chat_id']}</code>"
+        for channel in channels
+    ]
+    body = "\\n".join(lines) if lines else "No channels added yet."
+    await callback.message.edit_text(
+        owner_screen(title, body, "Use Remove beside a channel to detach it safely."),
+        reply_markup=link_rotate_channel_list_keyboard(channels, section),
+        parse_mode="HTML",
+    )
+    await answer(callback)
+
+
+@router.callback_query(F.data.startswith("pv:lr:channel:"))
+async def show_link_rotate_channel_detail(callback: CallbackQuery) -> None:
+    _, _, _, section, raw_id = callback.data.split(":")
+    channel_id = int(raw_id)
+    channel = await db.get_channel(channel_id)
+    if not channel or not await db.is_feature_channel("link_rotate", channel_id, section):
+        await answer(callback, "Channel is no longer in this list.")
+        return
+    rights = channel.get("rights") or {}
+    right_lines = [f"{key.replace('_', ' ').title()}: {'Yes' if value else 'No'}"
+                   for key, value in rights.items() if key != "is_admin"]
+    body = (
+        f"Name: {channel.get('title') or channel_id}\\n"
+        f"ID: <code>{channel_id}</code>\\n"
+        f"Type: {channel.get('chat_type') or 'channel'}\\n"
+        f"Username: @{channel['username']}" if channel.get("username") else
+        f"Name: {channel.get('title') or channel_id}\\nID: <code>{channel_id}</code>\\nType: {channel.get('chat_type') or 'channel'}"
+    )
+    if right_lines:
+        body += "\\n\\n" + "\\n".join(right_lines)
+    await callback.message.edit_text(
+        owner_screen("Channel Details", body),
+        parse_mode="HTML",
+        reply_markup=link_rotate_channel_list_keyboard([channel], section),
     )
     await answer(callback)
 
