@@ -34,9 +34,11 @@ from vault.keyboards import (
     publish_mapping_choice_keyboard,
     publish_action_keyboard,
     delete_posts_keyboard,
+    reupload_channel_keyboard,
+    reupload_posts_keyboard,
     retire_list_keyboard,
 )
-from vault.replacement import send_copy
+from vault.replacement import send_copy, start_replacement
 from vault.rotation import rotate_mapping
 from vault.texts import (
     alert_settings_text,
@@ -245,6 +247,157 @@ async def rotate_confirm(callback: CallbackQuery, bot) -> None:
     await show_mapping(callback)
 
 
+@router.callback_query(F.data == "pv:lr:reupload")
+async def reupload_start(callback: CallbackQuery) -> None:
+    """Choose a configured Destination channel before selecting a tracked post."""
+    channels = await db.list_feature_channels("link_rotate", "destination")
+    if not channels:
+        await answer(callback, "No Destination channels are configured.", True)
+        return
+    await callback.message.edit_text(
+        owner_screen("Re-upload", "Choose the Destination channel whose existing post you want to re-upload."),
+        reply_markup=reupload_channel_keyboard(channels),
+        parse_mode="HTML",
+    )
+    await answer(callback)
+
+
+@router.callback_query(F.data.startswith("pv:lr:reupload:channel:"))
+async def reupload_channel_posts(callback: CallbackQuery) -> None:
+    channel_id = int(callback.data.rsplit(":", 1)[1])
+    if not await db.is_feature_channel("link_rotate", channel_id, "destination"):
+        await answer(callback, "This Destination channel is no longer configured.", True)
+        return
+
+    channel = await db.get_channel(channel_id)
+    mappings = await db.list_mappings(destination_id=channel_id)
+    posts = []
+    for mapping in mappings:
+        posts.extend(await db.list_posts(mapping["id"], ("active", "legacy")))
+    posts.sort(key=lambda item: int(item["id"]))
+
+    title = escape(str((channel or {}).get("title") or channel_id))
+    if not posts:
+        await callback.message.edit_text(
+            owner_screen("Re-upload", f"No tracked posts were found in <b>{title}</b>."),
+            reply_markup=reupload_channel_keyboard(await db.list_feature_channels("link_rotate", "destination")),
+            parse_mode="HTML",
+        )
+        await answer(callback)
+        return
+
+    await callback.message.edit_text(
+        owner_screen(
+            "Select Post",
+            f"Destination: <b>{title}</b>\n\nChoose the post to re-upload. Existing tracked posts are supported, including posts published before this update.",
+            "The old copy is kept until the new copy and its alert/button are saved.",
+        ),
+        reply_markup=reupload_posts_keyboard(posts, channel_id),
+        parse_mode="HTML",
+    )
+    await answer(callback)
+
+
+@router.callback_query(F.data.startswith("pv:lr:reupload:post:"))
+async def reupload_post_confirm(callback: CallbackQuery) -> None:
+    post_id = int(callback.data.rsplit(":", 1)[1])
+    post = await db.get_post(post_id)
+    if not post or post.get("status") not in ("active", "legacy"):
+        await answer(callback, "This tracked post is no longer available.", True)
+        return
+    mapping = await db.get_mapping(post["mapping_id"])
+    if (
+        not mapping
+        or not mapping.get("current_active_invite_link")
+        or not await db.is_feature_channel("link_rotate", mapping["source_chat_id"], "source")
+        or not await db.is_feature_channel("link_rotate", post["destination_chat_id"], "destination")
+    ):
+        await answer(callback, "The route or active invite link is unavailable. Recheck its Source and Destination.", True)
+        return
+
+    channel = await db.get_channel(post["destination_chat_id"])
+    channel_title = escape(str((channel or {}).get("title") or post["destination_chat_id"]))
+    await callback.message.edit_text(
+        confirm_screen(
+            "Confirm Re-upload",
+            f"Destination: <b>{channel_title}</b>\nPost: <b>#{post_id}</b>\n\n"
+            "A fresh copy will be published with the current JOIN link and saved alert text. "
+            "The previous copy will be deleted only after the new copy is committed.",
+        ),
+        reply_markup=confirm_keyboard(
+            f"pv:lr:reupload:confirm:{post_id}",
+            f"pv:lr:reupload:channel:{post['destination_chat_id']}",
+        ),
+        parse_mode="HTML",
+    )
+    await answer(callback)
+
+
+@router.callback_query(F.data.startswith("pv:lr:reupload:confirm:"))
+async def reupload_post_confirmed(callback: CallbackQuery, bot) -> None:
+    post_id = int(callback.data.rsplit(":", 1)[1])
+    post = await db.get_post(post_id)
+    if not post or post.get("status") not in ("active", "legacy"):
+        await answer(callback, "This post is no longer available.", True)
+        return
+    mapping = await db.get_mapping(post["mapping_id"])
+    if (
+        not mapping
+        or not mapping.get("current_active_invite_link")
+        or not await db.is_feature_channel("link_rotate", mapping["source_chat_id"], "source")
+        or not await db.is_feature_channel("link_rotate", post["destination_chat_id"], "destination")
+    ):
+        await answer(callback, "The route is unavailable. The existing post was not changed.", True)
+        return
+
+    await answer(callback, "Preparing a fresh invite link and updating tracked posts…")
+    # Rotate the mapping first: every tracked post receives the new link before
+    # the previous invite is revoked. Never publish a replacement with a stale
+    # or primary-channel invite URL if rotation did not complete.
+    rotation_result = await rotate_mapping(bot, mapping["id"])
+    if rotation_result != "done":
+        await callback.message.edit_text(
+            owner_screen(
+                "Re-upload paused",
+                f"Fresh invite rotation could not be completed ({rotation_result}). "
+                "The previous invite remains active and the selected post was not replaced. "
+                "Both owners are notified when a rotation step fails.",
+            ),
+            reply_markup=back("pv:lr:reupload"),
+            parse_mode="HTML",
+        )
+        return
+
+    result = await start_replacement(bot, post_id, "MANUAL_REUPLOAD")
+    if result == "done":
+        title, body = "Re-upload complete", (
+            f"Post #{post_id} was re-uploaded. The new copy has the current JOIN button and saved alert text. "
+            "The previous copy was deleted where Telegram allowed it."
+        )
+    elif result == "deferred":
+        title, body = "Already processing", (
+            f"Post #{post_id} already has an active replacement or another operation holds its lock. "
+            "No duplicate re-upload was started. Please reopen the post list and try again later."
+        )
+    elif result == "superseded":
+        title, body = "Post changed", (
+            f"Post #{post_id} changed during this request. No stale copy was allowed to replace the current post. "
+            "Reopen the list to refresh its status."
+        )
+    elif result == "skipped":
+        title, body = "Post unavailable", f"Post #{post_id} is no longer tracked as an active post."
+    else:
+        title, body = "Re-upload failed", (
+            f"Post #{post_id} could not be re-uploaded. The existing working copy was kept. "
+            "Both owners receive an error notification when an operation fails."
+        )
+    await callback.message.edit_text(
+        owner_screen(title, body),
+        reply_markup=back("pv:lr:reupload"),
+        parse_mode="HTML",
+    )
+
+
 @router.callback_query(F.data == "pv:lr:interval")
 async def show_global_interval(callback: CallbackQuery) -> None:
     raw = await db.get_text("link_rotate_interval_seconds")
@@ -296,7 +449,7 @@ async def new_post_start(callback: CallbackQuery, state: FSMContext) -> None:
     await state.clear()
     await state.update_data(available_mapping_ids=[m["id"] for m in mappings])
     await callback.message.edit_text(
-        owner_screen("Post", "Press Select to choose the Destination channel where this post will be published."),
+        owner_screen("Select Channel", "Choose the Destination channel where this post will be published."),
         reply_markup=new_post_select_keyboard(), parse_mode="HTML",
     )
     await answer(callback)

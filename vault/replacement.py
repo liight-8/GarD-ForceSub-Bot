@@ -170,7 +170,7 @@ async def start_replacement(bot, post_id: int, operation_type: str) -> str:
         result = await db.execute(
             """
             UPDATE pv_link_posts
-            SET active_message_id = $3, version = version + 1,
+            SET active_message_id = $3, version = version + 1, status = 'active',
                 published_at = $4, next_refresh_at = $5, updated_at = NOW()
             WHERE id = $1 AND version = $2
             """,

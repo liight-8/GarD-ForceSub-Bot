@@ -77,7 +77,7 @@ def test_alert_batching_and_47_hour_refresh():
     alert = source("vault/alert.py")
     keys = source("vault/keyboards.py")
     sched = source("vault/scheduler.py")
-    assert "INTERVAL '10 minutes'" in source("vault/db.py")
+    assert "INTERVAL '1 minute'" in source("vault/db.py")
     assert "REFRESH_LEAD = timedelta(hours=47)" in source("config.py")
     assert "47 * INTERVAL '1 hour'" in source("vault/db.py")
     assert "status IN ('pending', 'running')" in sql
@@ -99,6 +99,20 @@ def test_replacement_operations_and_recovery():
     assert "reconcile_after_restart" in repl
     assert "has_active_replacement" in db
     assert "superseded" in repl
+
+
+def test_link_rotate_manual_reupload_controls_and_owner_flow():
+    keys = source("vault/keyboards.py")
+    link_rotate = source("vault/link_rotate.py")
+    replacement = source("vault/replacement.py")
+    assert '[button("Select Channel", "pv:lr:newpost"), button("Re-upload", "pv:lr:reupload")]' in keys
+    assert 'button("Select Channel", "pv:lr:selectdest")' in keys
+    assert 'F.data == "pv:lr:reupload"' in link_rotate
+    assert 'F.data.startswith("pv:lr:reupload:channel:")' in link_rotate
+    assert 'F.data.startswith("pv:lr:reupload:post:")' in link_rotate
+    assert 'F.data.startswith("pv:lr:reupload:confirm:")' in link_rotate
+    assert 'start_replacement(bot, post_id, "MANUAL_REUPLOAD")' in link_rotate
+    assert "status = 'active'" in replacement
 
 
 def test_strict_entry_request_approval_stats_broadcast():

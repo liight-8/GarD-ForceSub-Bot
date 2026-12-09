@@ -9,6 +9,7 @@ the previous copy after the new copy is committed.
 from __future__ import annotations
 
 import logging
+from html import escape
 
 from aiogram import Router, F
 
@@ -22,6 +23,7 @@ from domain import (
     render_alert,
 )
 import vault.db as db
+from vault.common import notify_owner, telegram_error_code
 
 log = logging.getLogger("pv.alert")
 router = Router()
@@ -101,7 +103,15 @@ async def _update_visible_alert(bot, post: dict, alert_block: str) -> None:
         # Do not cancel the queued one-minute repost when an old Telegram
         # message ID is no longer editable; the replacement worker will
         # publish a fresh copy using the latest saved alert.
+        code = telegram_error_code(exc)
         log.warning(
             "Immediate alert update failed for post %s (message %s): %s",
             post.get("id"), post.get("active_message_id"), exc,
+        )
+        await notify_owner(
+            bot,
+            "<b>Text Alert update failed</b>\\n\\n"
+            f"Post #{post.get('id')}: {code} — {escape(str(exc)[:180])}. "
+            "The existing post was kept; the queued alert re-upload can still publish the latest saved text.",
+            fingerprint=f"alert|visible|{post.get('id')}|{code}",
         )

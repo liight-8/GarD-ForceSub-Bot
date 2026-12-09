@@ -33,7 +33,7 @@ def owner_main_keyboard() -> InlineKeyboardMarkup:
 def link_rotate_home_keyboard() -> InlineKeyboardMarkup:
     return markup([
         [button("Mappings", "pv:lr:mappings"), button("Channels", "pv:lr:channels")],
-        [button("Post", "pv:lr:newpost")],
+        [button("Select Channel", "pv:lr:newpost"), button("Re-upload", "pv:lr:reupload")],
         [button("Interval", "pv:lr:interval"), button("Alert Text", "pv:lr:alert")],
         [button("Back", "pv:home")],
     ])
@@ -96,7 +96,7 @@ def global_interval_keyboard(current: int) -> InlineKeyboardMarkup:
 
 def new_post_select_keyboard() -> InlineKeyboardMarkup:
     return markup([
-        [button("Select", "pv:lr:selectdest")],
+        [button("Select Channel", "pv:lr:selectdest")],
         [button("Cancel", "pv:lr:home")],
     ])
 
@@ -129,6 +129,30 @@ def delete_posts_keyboard(posts: list[dict], mapping_id: int) -> InlineKeyboardM
             f"pv:lr:deletepick:{post['id']}",
         )])
     rows.append([button("Back", f"pv:lr:destmap:{mapping_id}")])
+    return markup(rows)
+
+
+def reupload_channel_keyboard(channels: list[dict]) -> InlineKeyboardMarkup:
+    rows = [
+        [button(
+            (channel.get("title") or str(channel["chat_id"]))[:32],
+            f"pv:lr:reupload:channel:{channel['chat_id']}",
+        )]
+        for channel in channels
+    ]
+    rows.append([button("Back", "pv:lr:home")])
+    return markup(rows)
+
+
+def reupload_posts_keyboard(posts: list[dict], channel_id: int) -> InlineKeyboardMarkup:
+    rows = [
+        [button(
+            f"Post #{post['id']} · {post['active_message_id']}",
+            f"pv:lr:reupload:post:{post['id']}",
+        )]
+        for post in posts
+    ]
+    rows.append([button("Back", f"pv:lr:reupload:channel:{channel_id}")])
     return markup(rows)
 
 

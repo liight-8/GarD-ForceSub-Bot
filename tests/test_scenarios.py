@@ -203,6 +203,68 @@ def test_failed_button_edit_never_revokes_old_link(monkeypatch):
 
 
 
+def test_manual_reupload_uses_the_same_safe_replacement_pipeline(monkeypatch):
+    state = install_db(monkeypatch, base_post(), base_mapping())
+    bot = FakeBot()
+    result = asyncio.run(replacement.start_replacement(bot, 5, "MANUAL_REUPLOAD"))
+
+    assert result == "done"
+    assert [call[0] for call in bot.calls] == ["send", "delete"]
+    assert bot.calls[0][2].inline_keyboard[0][0].url == "https://t.me/+OLD"
+    assert bot.calls[1][2] == 10
+    assert state["statuses"][-1] == "done"
+
+
+def test_alert_update_failure_notifies_owner(monkeypatch):
+    from vault import alert
+
+    class FailingAlertBot(FakeBot):
+        async def edit_message_text(self, **kwargs):
+            raise RuntimeError("temporary edit failure")
+
+    notices = []
+
+    async def fake_notify(bot, text, **kwargs):
+        notices.append(text)
+        return True
+
+    monkeypatch.setattr(alert, "notify_owner", fake_notify)
+    asyncio.run(alert._update_visible_alert(
+        FailingAlertBot(), base_post(), "Updated alert text"
+    ))
+
+    assert len(notices) == 1
+    assert "Text Alert update failed" in notices[0]
+    assert "temporary edit failure" in notices[0]
+
+
+def test_safe_delete_retry_failure_is_not_reported_as_success(monkeypatch):
+    from vault import common
+
+    class FakeRetryAfter(Exception):
+        retry_after = 0
+
+    class RetryThenFailBot:
+        def __init__(self):
+            self.calls = 0
+
+        async def delete_message(self, **kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                raise FakeRetryAfter("rate limited")
+            raise RuntimeError("delete still failing")
+
+    async def no_sleep(_seconds):
+        return None
+
+    monkeypatch.setattr(common, "TelegramRetryAfter", FakeRetryAfter)
+    monkeypatch.setattr(common.asyncio, "sleep", no_sleep)
+    bot = RetryThenFailBot()
+
+    assert asyncio.run(common.safe_delete(bot, 100, 10)) is False
+    assert bot.calls == 2
+
+
 def test_mark_replacement_numbers_optional_fields_from_three(monkeypatch):
     captured = {}
 
