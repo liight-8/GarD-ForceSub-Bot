@@ -34,7 +34,7 @@ def link_rotate_home_keyboard() -> InlineKeyboardMarkup:
     return markup([
         [button("Mappings", "pv:lr:mappings"), button("Channels", "pv:lr:channels")],
         [button("New Post", "pv:lr:newpost")],
-        [button("Alert Text", "pv:lr:alert")],
+        [button("Interval", "pv:lr:interval"), button("Alert Text", "pv:lr:alert")],
         [button("Back", "pv:home")],
     ])
 
@@ -62,7 +62,7 @@ def link_rotate_channel_list_keyboard(channels: list[dict], section: str) -> Inl
 
 
 def mappings_keyboard(mappings: list[dict]) -> InlineKeyboardMarkup:
-    rows = [[button(f"Mapping #{m['id']}", f"pv:lr:map:{m['id']}")] for m in mappings]
+    rows = [[button(f"Route #{m['id']}", f"pv:lr:map:{m['id']}")] for m in mappings]
     rows.append([button("Add Source", "pv:ch:add:link_rotate:source"), button("Add Destination", "pv:ch:add:link_rotate:destination")])
     rows.append([button("Back", "pv:lr:home")])
     return markup(rows)
@@ -72,12 +72,39 @@ _INTERVAL_ROWS = [(4, "4 Hours"), (6, "6 Hours"), (8, "8 Hours"), (10, "10 Hours
 
 
 def mapping_keyboard(m: dict) -> InlineKeyboardMarkup:
-    rows = interval_grid(m["id"]).inline_keyboard[:-1]
-    rows.append([
+    rows = [
         button("Start" if m["paused"] else "Pause", f"pv:lr:pause:{m['id']}:{0 if m['paused'] else 1}"),
         button("Rotate Now", f"pv:lr:rotate:{m['id']}"),
     ])
     rows.append([button("Back", "pv:lr:mappings")])
+    return markup(rows)
+
+
+def global_interval_keyboard(current: int) -> InlineKeyboardMarkup:
+    rows = []
+    for hours, label in _INTERVAL_ROWS:
+        mark = " ✓" if hours == current else ""
+        rows.append([button(label + mark, f"pv:lr:global_int:{hours}")])
+    rows.append([button("Back", "pv:lr:home")])
+    return markup(rows)
+
+
+def new_post_select_keyboard() -> InlineKeyboardMarkup:
+    return markup([
+        [button("Select", "pv:lr:selectdest")],
+        [button("Cancel", "pv:lr:home")],
+    ])
+
+
+def publish_mapping_choice_keyboard(mappings: list[dict], channels: dict[int, dict]) -> InlineKeyboardMarkup:
+    rows = []
+    for item in mappings:
+        destination = channels.get(item["destination_chat_id"]) or {}
+        source = channels.get(item["source_chat_id"]) or {}
+        dest_name = (destination.get("title") or str(item["destination_chat_id"]))[:18]
+        source_name = (source.get("title") or str(item["source_chat_id"]))[:18]
+        rows.append([button(f"{dest_name} ← {source_name}", f"pv:lr:destmap:{item['id']}")])
+    rows.append([button("Cancel", "pv:lr:home")])
     return markup(rows)
 
 
