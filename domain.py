@@ -82,7 +82,7 @@ def caption_entities_with_alert(owner_caption: str, alert_block: str | None, raw
         return entities
     owner_caption = owner_caption or ""
     alert_block = alert_block.strip()
-    separator = "" if not owner_caption or owner_caption.endswith("\\n") else "\\n\\n"
+    separator = "" if not owner_caption or owner_caption.endswith("\n") else "\n\n"
     offset_text = owner_caption + separator
     offset = len(offset_text.encode("utf-16-le")) // 2
     length = len(alert_block.encode("utf-16-le")) // 2
