@@ -93,3 +93,9 @@ def test_mappings_screen_repairs_saved_source_destination_pairs():
     link = source("vault/link_rotate.py")
     assert "await _link_rotate_mapping_setup(source[\"chat_id\"], \"source\")" in link
     assert "repairs channels that were saved before a previous" in link
+
+
+
+def test_private_upload_alert_job_uses_explicit_timestamptz_parameter():
+    db = source("vault/db.py")
+    assert "$2::timestamptz, $2::timestamptz, $2::timestamptz + INTERVAL '10 minutes'" in db
