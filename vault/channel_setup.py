@@ -304,7 +304,9 @@ async def channel_remove_confirm(callback: CallbackQuery, bot) -> None:
     feature = parts[3]
     section = parts[4] if feature == "link_rotate" and len(parts) == 6 else None
     chat_id = int(parts[-1])
+    removed_channel = await db.get_channel(chat_id)
     await db.remove_feature_channel(feature, chat_id, section)
+    channel_label = (removed_channel or {}).get("title") or str(chat_id)
     if feature == "link_rotate":
         # Preserve published posts and existing invite links. Pause every
         # affected route so it cannot rotate or publish against a detached
@@ -324,14 +326,14 @@ async def channel_remove_confirm(callback: CallbackQuery, bot) -> None:
                 seen_mapping_ids.add(mapping["id"])
                 await db.set_mapping_paused(mapping["id"], True)
         detail = (
-            f"The {section} channel was removed. {len(seen_mapping_ids)} related mapping(s) "
+            f"<blockquote>{channel_label} (<code>{chat_id}</code>)\\nThe {section} channel was removed. {len(seen_mapping_ids)} related mapping(s) "
             "were paused. Existing published posts and invite links were preserved."
             if section else
-            f"The channel was removed. {len(seen_mapping_ids)} related mapping(s) were paused. "
+            f"<blockquote>{channel_label} (<code>{chat_id}</code>)\\nThe channel was removed. {len(seen_mapping_ids)} related mapping(s) were paused. "
             "Existing published posts and invite links were preserved."
         )
     else:
-        detail = "The channel was removed from this feature."
+        detail = f"<blockquote>{channel_label} (<code>{chat_id}</code>)\\nThe channel was removed from this feature.</blockquote>"
     with suppress(Exception):
         await callback.message.delete()
     await callback.message.answer(
