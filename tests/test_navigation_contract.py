@@ -175,7 +175,7 @@ def test_target_only_strict_entry_hides_backup_instructions():
     texts = source("vault/texts.py")
     config = source("config.py")
     keys = source("vault/keyboards.py")
-    assert "if not backups:" in texts
+    assert "if not backups or backups_complete:" in texts
     assert 'return "\\\\u2063"' in texts or 'return "\\u2063"' in texts
     assert "Join every Backup channel to unlock the Target channels." in config
     assert '"strict_context": "Backup Instructions"' in keys
