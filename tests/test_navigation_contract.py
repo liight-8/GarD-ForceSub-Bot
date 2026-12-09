@@ -233,3 +233,25 @@ def test_strict_entry_target_text_uses_target_phase_for_target_only_and_after_ba
     texts = source("vault/texts.py")
     assert "selected = target_context or DEFAULT_TARGET_CONTEXT_TEXT" in texts
     assert "selected = context or DEFAULT_CONTEXT_TEXT" in texts
+
+
+def test_strict_entry_backup_link_mode_is_owner_configurable_without_schema_change():
+    config = source("config.py")
+    keys = source("vault/keyboards.py")
+    strict = source("vault/strict_entry.py")
+    assert '"strict_backup_link_mode": "direct"' in config
+    assert 'button("Backup Link Type", "pv:se:linkmode")' in keys
+    assert 'button("Join Request ✓"' in keys and 'button("Direct Invite ✓"' in keys
+    assert 'await db.set_text("strict_backup_link_mode", mode)' in strict
+    assert 'creates_join_request=(backup_link_mode == "request")' in strict
+    assert 'backup_link_mode = await db.get_text("strict_backup_link_mode") or "direct"' in strict
+
+
+def test_strict_entry_completed_backup_buttons_do_not_create_a_separate_unlock_message():
+    keys = source("vault/keyboards.py")
+    texts = source("vault/texts.py")
+    assert "multiple_backups = len(backups) > 1" in keys
+    assert 'rows.append([button("✦", "pv:se:tick")])' in keys
+    assert 'lines.append("Access Unlocked ✦")' not in texts
+    assert "if multiple_backups:" in keys
+    assert "strict_user_keyboard(backups, targets, done, backup_link_mode)" in source("vault/strict_entry.py")
