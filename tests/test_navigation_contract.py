@@ -99,3 +99,17 @@ def test_mappings_screen_repairs_saved_source_destination_pairs():
 def test_private_upload_alert_job_uses_explicit_timestamptz_parameter():
     db = source("vault/db.py")
     assert "$2::timestamptz, $2::timestamptz, $2::timestamptz + INTERVAL '10 minutes'" in db
+
+
+def test_manual_link_rotate_posts_create_alert_and_keep_full_telegram_entities():
+    link = source("vault/link_rotate.py")
+    replacement = source("vault/replacement.py")
+    alert = source("vault/alert.py")
+    assert "alert_block = render_alert(" in link
+    assert "alert_event_at=alert_event_at" in link or "alert_event_at" in link
+    assert "e.model_dump(exclude_none=True)" in link
+    assert "data.get(\"entities\") or []" in link
+    assert "MessageEntity(**item)" in replacement
+    assert "caption_entities=entities or None" in replacement
+    assert "caption_entities=entities or None" in alert
+    assert "parse_mode=None" in replacement and "parse_mode=None" in alert
