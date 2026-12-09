@@ -326,14 +326,14 @@ async def channel_remove_confirm(callback: CallbackQuery, bot) -> None:
                 seen_mapping_ids.add(mapping["id"])
                 await db.set_mapping_paused(mapping["id"], True)
         detail = (
-            f"<blockquote>{channel_label} (<code>{chat_id}</code>)\\nThe {section} channel was removed. {len(seen_mapping_ids)} related mapping(s) "
-            "were paused. Existing published posts and invite links were preserved."
+            f"<blockquote>{channel_label} (<code>{chat_id}</code>)\nThe {section} channel was removed. {len(seen_mapping_ids)} related mapping(s) "
+            "were paused. Existing published posts and invite links were preserved.</blockquote>"
             if section else
-            f"<blockquote>{channel_label} (<code>{chat_id}</code>)\\nThe channel was removed. {len(seen_mapping_ids)} related mapping(s) were paused. "
-            "Existing published posts and invite links were preserved."
+            f"<blockquote>{channel_label} (<code>{chat_id}</code>)\nThe channel was removed. {len(seen_mapping_ids)} related mapping(s) were paused. "
+            "Existing published posts and invite links were preserved.</blockquote>"
         )
     else:
-        detail = f"<blockquote>{channel_label} (<code>{chat_id}</code>)\\nThe channel was removed from this feature.</blockquote>"
+        detail = f"<blockquote>{channel_label} (<code>{chat_id}</code>)\nThe channel was removed from this feature.</blockquote>"
     with suppress(Exception):
         await callback.message.delete()
     await callback.message.answer(
