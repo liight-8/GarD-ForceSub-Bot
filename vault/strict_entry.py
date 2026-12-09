@@ -358,8 +358,19 @@ async def join_request(update, bot) -> None:
             request.from_user.id, request.chat.id, "pending",
             utcnow() + __import__("datetime").timedelta(hours=24),
         )
-        with suppress(Exception):
+        try:
+            # A submitted join request satisfies this Backup condition immediately.
+            # Refresh the user's existing Strict Entry message in place.
             await render_user_screen(bot, request.from_user.id, request.from_user.id)
+            log.info(
+                "Strict Entry request recorded and screen refreshed: user=%s channel=%s",
+                request.from_user.id, request.chat.id,
+            )
+        except Exception:
+            log.exception(
+                "Could not refresh Strict Entry screen after join request: user=%s channel=%s",
+                request.from_user.id, request.chat.id,
+            )
     # Request Approval handles its own channels separately.
     from vault.request_approval import handle_join_request
 
