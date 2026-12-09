@@ -18,7 +18,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardMarkup, InlineKeyboardBut
 from config import BROADCAST_BATCH_SIZE, BROADCAST_THROTTLE_SECONDS, MAX_SEND_ATTEMPTS, OWNER_IDS
 import vault.db as db
 from domain import parse_button_lines, retry_after_seconds
-from vault.common import answer, is_owner, notify_owner, touch
+from vault.common import answer, is_owner, notify_owner, touch, safe_message_edit
 from vault.keyboards import broadcast_confirm_keyboard, broadcast_home_keyboard, cancel_keyboard
 from vault.texts import broadcast_report, owner_screen
 
@@ -37,7 +37,7 @@ class ComposeFlow(StatesGroup):
 async def compose_start(callback: CallbackQuery, state: FSMContext) -> None:
     await state.clear()
     await state.set_state(ComposeFlow.content)
-    await callback.message.edit_text(
+    await safe_message_edit(callback.message,
         owner_screen("New Broadcast", "Send one item: text/photo/video/sticker/document, or a link.", "Inline buttons are added next."),
         parse_mode="HTML", reply_markup=cancel_keyboard(),
     )
@@ -150,7 +150,7 @@ async def broadcast_status(callback: CallbackQuery) -> None:
         markup.inline_keyboard.insert(0, [InlineKeyboardButton(
             text="Cancel Active", callback_data=f"pv:bc:cancelop:{rows[-1]['operation_id']}"
         )])
-    await callback.message.edit_text(
+    await safe_message_edit(callback.message,
         owner_screen("Broadcast status", "<blockquote>" + ("\n".join(lines) or "No active broadcast.") + "</blockquote>"),
         parse_mode="HTML", reply_markup=markup,
     )
@@ -172,7 +172,7 @@ async def broadcast_history(callback: CallbackQuery) -> None:
         f"{ist_short(op['created_at'])} · sent {op['sent']}/{op['total']} · failed {op['failed']} · {op['status']}"
         for op in rows
     ]
-    await callback.message.edit_text(
+    await safe_message_edit(callback.message,
         owner_screen("Broadcast history", "<blockquote>" + ("\n".join(lines) or "No broadcasts yet.") + "</blockquote>"),
         parse_mode="HTML", reply_markup=broadcast_home_keyboard(),
     )
