@@ -100,8 +100,8 @@ def _channel_name(channel: dict) -> str:
 def channel_notification(title: str, chat_id: int, link: str | None, reason: str) -> str:
     link_line = f"\nInvite: {link}" if link else "\nNo invite link available."
     return (
-        f"<b>Channel update</b>\n\n{reason}\n"
-        f"{title} (<code>{chat_id}</code>){link_line}"
+        f"<b>Channel update</b>\n"
+        f"<blockquote>{reason}\n{escape(title)} (<code>{chat_id}</code>){escape(link_line)}</blockquote>"
     )
 
 
